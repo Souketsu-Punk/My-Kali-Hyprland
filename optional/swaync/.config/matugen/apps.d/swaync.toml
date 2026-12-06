@@ -1,0 +1,3 @@
+[templates.swaync]
+input_path = "~/.config/matugen/templates/swaync-style.css"
+output_path = "~/.config/swaync/style.css"

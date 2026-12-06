@@ -1,0 +1,62 @@
+/* rice-default palette: replaced when you pick a wallpaper. */
+@define-color rice_surface #11111b;
+@define-color rice_surface_container #1e1e2e;
+@define-color rice_on_surface #cdd6f4;
+@define-color rice_primary #00e5ff;
+@define-color rice_on_primary #00363d;
+@define-color rice_tertiary #c084fc;
+@define-color rice_outline #6c7086;
+@define-color rice_error #f38ba8;
+
+* {
+    font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", monospace;
+    font-size: 12px;
+}
+
+.notification-row { outline: none; padding: 4px; }
+
+.notification {
+    background: alpha(@rice_surface, 0.95);
+    border: 2px solid @rice_tertiary;
+    border-radius: 12px;
+    margin: 6px 12px;
+    padding: 0;
+}
+.notification.low { border-color: @rice_outline; }
+.notification.critical { border-color: @rice_error; }
+
+.notification-content { background: transparent; padding: 10px; }
+.summary { color: @rice_primary; font-weight: bold; }
+.time { color: alpha(@rice_on_surface, 0.6); }
+.body { color: @rice_on_surface; }
+
+.close-button {
+    background: @rice_surface_container;
+    color: @rice_on_surface;
+    border-radius: 8px;
+}
+.close-button:hover { background: @rice_error; }
+
+.notification-action {
+    background: @rice_surface_container;
+    color: @rice_on_surface;
+    border: 1px solid @rice_outline;
+    border-radius: 8px;
+    margin: 4px;
+}
+.notification-action:hover { background: @rice_primary; color: @rice_on_primary; }
+
+.control-center {
+    background: alpha(@rice_surface, 0.95);
+    border: 2px solid @rice_tertiary;
+    border-radius: 12px;
+}
+.control-center-list { background: transparent; }
+.widget-title { margin: 8px; font-size: 1.3em; color: @rice_primary; }
+.widget-title > button {
+    background: @rice_surface_container;
+    color: @rice_on_surface;
+    border-radius: 8px;
+}
+.widget-dnd { margin: 8px; color: @rice_on_surface; }
+.widget-dnd > switch:checked { background: @rice_primary; }

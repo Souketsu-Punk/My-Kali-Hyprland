@@ -1,0 +1,3 @@
+[templates.dunst]
+input_path = "~/.config/matugen/templates/dunst-rice.conf"
+output_path = "~/.config/dunst/dunstrc.d/10-rice.conf"

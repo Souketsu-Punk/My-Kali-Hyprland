@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# rice-logout: end the Hyprland session cleanly (SUPER+M and the power menu use this).
+#  - uwsm-managed session  -> `uwsm stop`
+#  - otherwise             -> hyprshutdown (if installed) or Hyprland's own exit
+# Safety net: if the compositor is still running after RICE_LOGOUT_TIMEOUT seconds (default 12),
+# the login session is ended, so a stuck logout can never leave a half-dead session behind.
+set -u
+
+TIMEOUT="${RICE_LOGOUT_TIMEOUT:-12}"
+sid="${XDG_SESSION_ID:-}"
+
+note() {
+  if command -v rice-sessionlog >/dev/null 2>&1; then rice-sessionlog --note "$1" >/dev/null 2>&1 || true; fi
+}
+note "rice-logout invoked (session ${sid:-?})"
+
+if command -v uwsm >/dev/null 2>&1 && uwsm check is-active >/dev/null 2>&1; then
+  note "using: uwsm stop"
+  exec uwsm stop
+fi
+
+if [[ -n "$sid" ]]; then
+  setsid bash -c '
+    sleep "$1"
+    if pgrep -u "$2" -x Hyprland >/dev/null 2>&1; then
+      command -v rice-sessionlog >/dev/null 2>&1 && rice-sessionlog --note "SAFETY NET: Hyprland still running after $1 s, ending the session"
+      loginctl terminate-session "$3"
+    fi
+  ' _ "$TIMEOUT" "$(id -u)" "$sid" >/dev/null 2>&1 &
+fi
+
+if command -v hyprshutdown >/dev/null 2>&1; then
+  note "using: hyprshutdown"
+  if hyprshutdown; then note "hyprshutdown returned 0"; exit 0; fi
+  note "hyprshutdown failed, falling back to hyprctl"
+fi
+note "using: hyprctl dispatch exit"
+hyprctl dispatch 'hl.dsp.exit()'
+rc=$?
+note "hyprctl exit returned $rc"
+exit "$rc"

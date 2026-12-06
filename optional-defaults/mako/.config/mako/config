@@ -1,0 +1,24 @@
+# rice-default palette: replaced when you pick a wallpaper.
+font=JetBrains Mono 11
+anchor=top-right
+layer=overlay
+width=360
+height=160
+margin=14
+padding=12
+border-size=2
+border-radius=12
+icons=1
+max-icon-size=48
+default-timeout=6000
+background-color=#11111bf2
+text-color=#cdd6f4
+border-color=#c084fc
+progress-color=over #004f58
+
+[urgency=low]
+border-color=#6c7086
+
+[urgency=critical]
+border-color=#f38ba8
+default-timeout=0

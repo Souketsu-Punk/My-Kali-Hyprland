@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# rice-filemanager: open YOUR file manager (SUPER+E): the system default, else the first one installed.
+# Change the default with:  xdg-mime default <name>.desktop inode/directory
+set -u
+
+notify() {
+  if command -v notify-send >/dev/null 2>&1; then notify-send -a rice "$1" "${2:-}" || true; fi
+}
+
+desktop=""
+if command -v xdg-mime >/dev/null 2>&1; then
+  desktop="$(xdg-mime query default inode/directory 2>/dev/null || true)"
+fi
+
+if [[ -n "$desktop" ]]; then
+  id="${desktop%.desktop}"
+  if command -v gtk-launch >/dev/null 2>&1; then
+    exec gtk-launch "$id"
+  fi
+  if command -v gio >/dev/null 2>&1; then
+    IFS=: read -ra dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for dir in "${dirs[@]}"; do
+      [[ -f "$dir/applications/$id.desktop" ]] && exec gio launch "$dir/applications/$id.desktop"
+    done
+  fi
+fi
+
+for fm in thunar nautilus dolphin pcmanfm pcmanfm-qt nemo caja; do
+  if command -v "$fm" >/dev/null 2>&1; then exec "$fm" "$HOME"; fi
+done
+if command -v xdg-open >/dev/null 2>&1 && xdg-open "$HOME" >/dev/null 2>&1; then exit 0; fi
+
+notify "No file manager found" "Install one (e.g. sudo apt install thunar)."
+echo "rice-filemanager: no file manager found" >&2
+exit 1

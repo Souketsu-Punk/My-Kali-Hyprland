@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""rice-welcome: quick-start tutorial window for kali-rice (GTK3).
+
+  rice-welcome            open the tutorial now (always)
+  rice-welcome --boot     used at login: opens only if you have NOT ticked
+                          "Don't show this again at startup"
+  rice-welcome --reset    make it show at every login again
+  rice-welcome --tab N    open on tab N (0 = Start)
+
+It is coloured from ~/.config/waybar/colors.css, so it follows your wallpaper.
+"""
+import fcntl
+import os
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib  # noqa: E402
+
+# Window class / app-id used by the Hyprland rule that floats and centres this window.
+GLib.set_prgname("rice-welcome")
+Gdk.set_program_class("rice-welcome")
+
+from gi.repository import Gtk  # noqa: E402
+
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "rice"
+DISMISS_FILE = STATE_DIR / "tutorial-dismissed"
+LOCK_FILE = STATE_DIR / "welcome.lock"
+COLORS_FILE = Path.home() / ".config" / "waybar" / "colors.css"
+
+# Used if the generated colour file is missing or unreadable (the default cyan/purple palette).
+FALLBACK_COLORS = """
+@define-color primary #00e5ff;
+@define-color on_primary #00363d;
+@define-color secondary #7c8cf8;
+@define-color tertiary #c084fc;
+@define-color surface #11111b;
+@define-color on_surface #cdd6f4;
+@define-color surface_container #1e1e2e;
+@define-color outline #45475a;
+@define-color error #f38ba8;
+"""
+
+CSS = """
+window { background: @surface; color: @on_surface; }
+.page { background-color: @surface; color: @on_surface; padding: 20px 28px; }
+.title { font-size: 24px; font-weight: bold; color: @primary; }
+.subtitle { font-size: 13px; color: alpha(@on_surface, 0.7); }
+.h { font-size: 15px; font-weight: bold; color: @tertiary; }
+.body { color: @on_surface; font-size: 13px; }
+.dim { color: alpha(@on_surface, 0.6); font-size: 13px; }
+.key {
+    background: @surface_container; color: @primary;
+    border: 1px solid @outline; border-radius: 6px;
+    padding: 1px 8px; font-weight: bold; font-size: 12px;
+}
+.cmd {
+    background: @surface_container; color: @tertiary;
+    border-radius: 6px; padding: 1px 8px;
+    font-family: "JetBrains Mono", monospace; font-size: 12px;
+}
+.step {
+    background: @primary; color: @on_primary; border-radius: 12px;
+    padding: 0 8px; font-weight: bold;
+}
+.note {
+    background: alpha(@tertiary, 0.14); border: 1px solid alpha(@tertiary, 0.5);
+    border-radius: 10px; padding: 10px 14px; color: @on_surface; font-size: 13px;
+}
+notebook > header { background: @surface_container; border-bottom: 1px solid @outline; }
+notebook > header > tabs > tab {
+    padding: 8px 16px; background: transparent; border: none;
+    color: alpha(@on_surface, 0.7);
+}
+notebook > header > tabs > tab:checked { background: @primary; color: @on_primary; font-weight: bold; }
+scrolledwindow, viewport, notebook > stack { background: @surface; }
+separator { background: @outline; min-height: 1px; }
+button {
+    background: @surface_container; color: @on_surface;
+    border: 1px solid @outline; border-radius: 8px; padding: 6px 20px;
+    box-shadow: none; background-image: none;
+}
+button:hover { border-color: @primary; }
+button.primary { background: @primary; color: @on_primary; border-color: @primary; font-weight: bold; }
+checkbutton { color: @on_surface; }
+checkbutton check {
+    background: @surface_container; border: 1px solid @outline; border-radius: 4px;
+    min-width: 16px; min-height: 16px; box-shadow: none; background-image: none;
+}
+checkbutton check:checked { background: @primary; color: @on_primary; border-color: @primary; }
+"""
+
+
+# --------------------------------------------------------------------------- content
+# Keep these in sync with config/hypr/.config/hypr/modules/binds.lua
+KEYS = [
+    ("Rice (wallpaper theming)", [
+        (["Super+W"], "Pick a wallpaper, the whole desktop recolours"),
+        (["Super+Shift+W"], "Random wallpaper"),
+        (["Super+Shift+T"], "Toggle dark / light"),
+        (["Super+Space"], "Rice menu (wallpaper, mode, colour scheme, reload, edit config)"),
+        (["Super+F1"], "Show this tutorial again"),
+    ]),
+    ("Apps", [
+        (["Super+Return"], "Terminal (kitty)"),
+        (["Super+D"], "Application launcher (rofi)"),
+        (["Super+R"], "Alternative launcher (hyprlauncher, if installed)"),
+        (["Super+B"], "Your default web browser"),
+        (["Super+E"], "Your file manager"),
+    ]),
+    ("Windows", [
+        (["Super+Q"], "Close window"),
+        (["Super+F"], "Fullscreen"),
+        (["Super+V"], "Toggle floating"),
+        (["Super+P"], "Pseudo-tile"),
+        (["Super+Shift+J"], "Toggle split direction"),
+        (["Super+H/J/K/L", "Super+Arrows"], "Move focus left / down / up / right"),
+        (["Super+Left-drag"], "Move a window"),
+        (["Super+Right-drag"], "Resize a window"),
+    ]),
+    ("Workspaces", [
+        (["Super+1 ... 0"], "Go to workspace 1-10"),
+        (["Super+Shift+1 ... 0"], "Send the window to workspace 1-10"),
+        (["Super+Tab", "Super+Shift+Tab"], "Next / previous workspace"),
+        (["Super+Scroll"], "Scroll through workspaces"),
+        (["Super+S"], "Show / hide the scratchpad"),
+        (["Super+Shift+S"], "Send window to the scratchpad"),
+    ]),
+    ("Session", [
+        (["Super+Ctrl+L"], "Lock the screen"),
+        (["Super+M"], "Log out"),
+        (["Volume / brightness / media keys"], "Work as usual"),
+    ]),
+]
+
+BAR = [
+    ("Wi-Fi", [
+        ("Hover", "Shows the network you are connected to, signal and IP"),
+        ("Left-click", "Switch between the short and the detailed text"),
+        ("Right-click", "Wi-Fi menu: pick a network to connect to"),
+    ]),
+    ("Volume", [("Click", "Open the volume mixer (pavucontrol)")]),
+    ("Media", [
+        ("Click", "Play / pause"),
+        ("Middle-click", "Previous track"),
+        ("Right-click", "Next track"),
+    ]),
+    ("Power button", [("Click", "Open the logout / power menu (wlogout)")]),
+]
+
+THEMING_CMDS = [
+    ("rice-wallpaper select", "Pick a wallpaper (same as Super+W)"),
+    ("rice-wallpaper random", "Random wallpaper"),
+    ("rice-wallpaper next", "Next wallpaper in the folder"),
+    ("rice-wallpaper mode dark|light|toggle", "Dark or light palette"),
+    ("rice-wallpaper scheme scheme-expressive", "Change how colours are derived"),
+    ("rice-wallpaper regen", "Re-generate the theme from the current wallpaper"),
+    ("rice-wallpaper doctor", "Check everything and show what is wrong"),
+]
+
+
+# --------------------------------------------------------------------------- widgets
+def label(text, css=None, wrap=True):
+    lab = Gtk.Label()
+    lab.set_text(text)
+    lab.set_xalign(0)
+    lab.set_line_wrap(wrap)
+    if wrap:
+        lab.set_max_width_chars(60)
+    if css:
+        lab.get_style_context().add_class(css)
+    return lab
+
+
+def markup(text, css=None):
+    lab = Gtk.Label()
+    lab.set_markup(text)
+    lab.set_xalign(0)
+    lab.set_line_wrap(True)
+    lab.set_max_width_chars(70)
+    if css:
+        lab.get_style_context().add_class(css)
+    return lab
+
+
+def keycaps(combos):
+    outer = Gtk.Box(spacing=6)
+    for ci, combo in enumerate(combos):
+        if ci:
+            outer.pack_start(label("/", "dim", wrap=False), False, False, 0)
+        inner = Gtk.Box(spacing=3)
+        for ki, key in enumerate(combo.split("+")):
+            if ki:
+                inner.pack_start(label("+", "dim", wrap=False), False, False, 0)
+            inner.pack_start(label(key, "key", wrap=False), False, False, 0)
+        outer.pack_start(inner, False, False, 0)
+    return outer
+
+
+def grid_rows(rows, left_builder, group=None):
+    grid = Gtk.Grid(column_spacing=18, row_spacing=7)
+    for r, (left, desc) in enumerate(rows):
+        widget = left_builder(left)
+        widget.set_halign(Gtk.Align.START)
+        widget.set_valign(Gtk.Align.CENTER)
+        if group is not None:
+            group.add_widget(widget)  # same width for the left column in every section
+        grid.attach(widget, 0, r, 1, 1)
+        grid.attach(label(desc, "body"), 1, r, 1, 1)
+    return grid
+
+
+def cmd_label(text):
+    return label(text, "cmd", wrap=False)
+
+
+def plain_label(text):
+    return label(text, "key", wrap=False)
+
+
+def page(children):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    box.get_style_context().add_class("page")
+    for child in children:
+        box.pack_start(child, False, False, 0)
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroller.add(box)
+    return scroller
+
+
+def heading(text):
+    lab = label(text, "h", wrap=False)
+    lab.set_margin_top(8)
+    return lab
+
+
+def step_row(number, text_markup):
+    row = Gtk.Box(spacing=12)
+    num = label(str(number), "step", wrap=False)
+    num.set_valign(Gtk.Align.START)
+    row.pack_start(num, False, False, 0)
+    row.pack_start(markup(text_markup, "body"), True, True, 0)
+    return row
+
+
+def build_start():
+    return page([
+        label("Welcome to kali-rice", "title", wrap=False),
+        label("Your whole desktop recolours itself from your wallpaper.", "subtitle"),
+        heading("Get started in 4 steps"),
+        step_row(1, "Press <b>Super + W</b> and choose a wallpaper. The bar, window borders, "
+                    "launcher, terminal, Neovim and notifications all take its colours."),
+        step_row(2, "Press <b>Super + Shift + T</b> to flip between dark and light."),
+        step_row(3, "Press <b>Super + Space</b> for the rice menu: wallpaper, mode, colour "
+                    "scheme, reload and edit config."),
+        step_row(4, "Something looks off? Open a terminal and run <tt>rice-wallpaper doctor</tt>."),
+        label("Put your own images in ~/Pictures/Wallpapers and they show up in the picker.", "dim"),
+        label("Open this guide again any time with Super + F1. Tick the box below if you do "
+              "not want it at every startup.", "note"),
+    ])
+
+
+def build_keys():
+    children = []
+    group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+    for title, rows in KEYS:
+        children.append(heading(title))
+        children.append(grid_rows(rows, keycaps, group))
+    return page(children)
+
+
+def build_bar():
+    children = [label("The top bar", "title", wrap=False),
+                label("Hover or click the parts of the bar:", "subtitle")]
+    group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+    for title, rows in BAR:
+        children.append(heading(title))
+        children.append(grid_rows(rows, plain_label, group))
+    return page(children)
+
+
+def build_theming():
+    cmds = grid_rows(THEMING_CMDS, cmd_label)
+    return page([
+        label("Theming", "title", wrap=False),
+        label("Everything below is regenerated whenever you change wallpaper.", "subtitle"),
+        heading("What follows the wallpaper"),
+        markup("Window borders (focused and unfocused), the top bar, the launcher, the terminal's "
+               "background and cursor, Neovim (open editors update live) and notifications "
+               "(mako, dunst or swaync).", "body"),
+        label("Kept fixed on purpose so they stay readable: terminal text colours, battery "
+              "charging green and low-battery amber, warning amber in Neovim.", "dim"),
+        heading("Commands"),
+        cmds,
+    ])
+
+
+def build_customize():
+    files = [
+        ("~/.config/hypr/user.lua", "Your own Hyprland tweaks. Loaded last, never overwritten."),
+        ("~/.config/waybar/config.jsonc", "Bar modules and clicks (edit the file inside the repo folder)"),
+        ("~/.config/waybar/style.css", "Bar styling"),
+        ("~/Pictures/Wallpapers", "Your wallpapers"),
+        ("~/.config/matugen/apps.d/", "Add another app to the theme: drop a snippet here"),
+    ]
+    return page([
+        label("Make it yours", "title", wrap=False),
+        label("Most config files are links into the kali-rice folder you installed from.", "subtitle"),
+        heading("Where things live"),
+        grid_rows(files, cmd_label),
+        heading("Updating"),
+        markup("Open the kali-rice folder in a terminal and run <tt>git pull &amp;&amp; ./install.sh</tt>. "
+               "Anything it replaces is backed up under <tt>~/.rice-backup/</tt>. Your "
+               "<tt>user.lua</tt> is left alone.", "body"),
+        label("Keep the kali-rice folder: the configs are links into it, so deleting it breaks them.", "note"),
+    ])
+
+
+def build_help():
+    return page([
+        label("If something is wrong", "title", wrap=False),
+        heading("First step"),
+        markup("Run <tt>rice-wallpaper doctor</tt> in a terminal. It checks tools, templates and the "
+               "generated colour files, and shows the last matugen error.", "body"),
+        heading("Colours do not change"),
+        markup("Run <tt>rice-wallpaper regen</tt> and read the output. The full log is in "
+               "<tt>~/.local/state/rice/matugen.log</tt>.", "body"),
+        heading("Config looks broken after an edit"),
+        markup("Reload with <tt>hyprctl reload</tt>. Put your edits in <tt>user.lua</tt> so a bad "
+               "line is easy to find and remove.", "body"),
+        heading("Go back to your old files"),
+        markup("Your previous configs are in <tt>~/.rice-backup/&lt;date&gt;/</tt>. Copy them back.", "body"),
+        heading("Lock screen"),
+        markup("Lock with <b>Super + Ctrl + L</b> or the power menu. <tt>rice-lock</tt> refuses to lock if "
+               "unlocking could not work, and tells you why. If the lock screen ever dies, press "
+               "Ctrl+Alt+F3, log in, run <tt>rice-lock</tt>, then return to the desktop.", "body"),
+        heading("Login hangs, or the lock screen misbehaves"),
+        markup("Run <tt>rice-diagnose</tt> (it also works from a text console: Ctrl+Alt+F3). To test "
+               "whether autostart is the cause, create the file <tt>~/.config/hypr/.rice-safe</tt>, log "
+               "out and in again, and delete the file afterwards.", "body"),
+        heading("Hang after logging out and back in"),
+        markup("<tt>rice-sessionlog</tt> records every session to <tt>~/.local/state/rice/session-logs/</tt>. After a "
+               "hang, reboot and run <tt>rice-diagnose</tt>; it prints the last heartbeats and what the desktop was "
+               "doing.", "body"),
+        heading("This tutorial"),
+        markup("Super + F1 or <tt>rice-welcome</tt> opens it. <tt>rice-welcome --reset</tt> makes it "
+               "appear at every login again (or just untick the box below).", "body"),
+    ])
+
+
+# --------------------------------------------------------------------------- window
+def load_css():
+    colors = ""
+    try:
+        colors = COLORS_FILE.read_text()
+    except OSError:
+        pass
+    if "@define-color primary" not in colors:
+        colors = FALLBACK_COLORS
+    provider = Gtk.CssProvider()
+    try:
+        provider.load_from_data((colors + "\n" + CSS).encode())
+    except GLib.Error:
+        provider.load_from_data((FALLBACK_COLORS + "\n" + CSS).encode())
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
+    )
+
+
+def save_preference(dont_show):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if dont_show:
+        DISMISS_FILE.write_text("1\n")
+    else:
+        DISMISS_FILE.unlink(missing_ok=True)
+
+
+class Welcome(Gtk.Window):
+    def __init__(self, tab=0):
+        super().__init__(title="kali-rice: quick start")
+        self.set_default_size(800, 640)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.connect("delete-event", self.on_delete)
+        self.connect("key-press-event", self.on_key)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(root)
+
+        self.notebook = Gtk.Notebook()
+        for title, builder in (("Start", build_start), ("Keys", build_keys), ("Bar", build_bar),
+                               ("Theming", build_theming), ("Customize", build_customize),
+                               ("Help", build_help)):
+            self.notebook.append_page(builder(), Gtk.Label(label=title))
+        root.pack_start(self.notebook, True, True, 0)
+
+        root.pack_start(Gtk.Separator(), False, False, 0)
+        footer = Gtk.Box(spacing=12)
+        footer.set_margin_top(12)
+        footer.set_margin_bottom(12)
+        footer.set_margin_start(20)
+        footer.set_margin_end(20)
+        self.check = Gtk.CheckButton(label="Don't show this again at startup")
+        self.check.set_active(DISMISS_FILE.exists())
+        footer.pack_start(self.check, False, False, 0)
+        close = Gtk.Button(label="Close")
+        close.get_style_context().add_class("primary")
+        close.connect("clicked", lambda _b: self.close())
+        footer.pack_end(close, False, False, 0)
+        root.pack_start(footer, False, False, 0)
+
+        self.show_all()
+        self.notebook.set_current_page(max(0, min(tab, self.notebook.get_n_pages() - 1)))
+
+    def on_key(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def on_delete(self, *_args):
+        # Runs for the Close button, Escape and the window's own close control alike.
+        save_preference(self.check.get_active())
+        Gtk.main_quit()
+        return False
+
+
+def main(argv):
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return 0
+    if "--reset" in argv:
+        DISMISS_FILE.unlink(missing_ok=True)
+        print("The tutorial will show at every login again.")
+        return 0
+
+    boot = "--boot" in argv
+    if boot and DISMISS_FILE.exists():
+        return 0
+
+    tab = 0
+    if "--tab" in argv:
+        try:
+            tab = int(argv[argv.index("--tab") + 1])
+        except (IndexError, ValueError):
+            pass
+
+    # One window at a time (e.g. Super+F1 pressed twice).
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    lock = open(LOCK_FILE, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0
+
+    load_css()
+
+    def show():
+        Welcome(tab)
+        return False
+
+    if boot:
+        GLib.timeout_add(1500, show)  # let Waybar and the wallpaper appear first
+    else:
+        show()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

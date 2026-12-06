@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# rice-menu — small control centre for the rice (rofi).
+set -euo pipefail
+
+THEME="$HOME/.config/rofi/rice.rasi"
+menu() { rofi -dmenu -i -p "$1" -theme "$THEME" || true; }
+
+choice="$(printf '%s\n' \
+  "Wallpaper" "Random wallpaper" "Toggle dark/light" "Color scheme" \
+  "Reload Hyprland" "Edit user config" "Show tutorial" | menu rice)"
+
+case "$choice" in
+  "Wallpaper")         exec rice-wallpaper select ;;
+  "Random wallpaper")  exec rice-wallpaper random ;;
+  "Toggle dark/light") exec rice-wallpaper mode toggle ;;
+  "Color scheme")
+    scheme="$(printf '%s\n' scheme-tonal-spot scheme-content scheme-expressive scheme-fidelity \
+      scheme-fruit-salad scheme-monochrome scheme-neutral scheme-rainbow | menu scheme)"
+    [[ -n "$scheme" ]] && exec rice-wallpaper scheme "$scheme"
+    ;;
+  "Reload Hyprland")   exec hyprctl reload ;;
+  "Edit user config")  exec kitty -e "${EDITOR:-nano}" "$HOME/.config/hypr/user.lua" ;;
+  "Show tutorial")     exec rice-welcome ;;
+esac

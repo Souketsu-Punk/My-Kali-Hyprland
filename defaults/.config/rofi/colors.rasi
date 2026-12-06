@@ -1,0 +1,10 @@
+* {
+	primary: #00e5ff;
+	on-primary: #00363d;
+	secondary: #7c8cf8;
+	tertiary: #c084fc;
+	surface: #11111b;
+	on-surface: #cdd6f4;
+	surface-container: #1e1e2e;
+	outline: #45475a;
+}

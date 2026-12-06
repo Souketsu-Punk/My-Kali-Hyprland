@@ -1,0 +1,26 @@
+# Each template is filled from the wallpaper's colours and written to output_path.
+# App reloads are handled by `rice-wallpaper` (ordered, one place).
+# NOTE: placeholder syntax follows matugen 2.x/3.x docs: {{colors.<role>.default.hex}}.
+# If your matugen version differs, check `matugen --help` / its wiki.
+
+[config]
+
+[templates.hyprland]
+input_path = "~/.config/matugen/templates/hypr-colors.lua"
+output_path = "~/.config/hypr/colors.lua"
+
+[templates.waybar]
+input_path = "~/.config/matugen/templates/waybar-colors.css"
+output_path = "~/.config/waybar/colors.css"
+
+[templates.kitty]
+input_path = "~/.config/matugen/templates/kitty-colors.conf"
+output_path = "~/.config/kitty/colors.conf"
+
+[templates.rofi]
+input_path = "~/.config/matugen/templates/rofi-colors.rasi"
+output_path = "~/.config/rofi/colors.rasi"
+
+[templates.wlogout]
+input_path = "~/.config/matugen/templates/waybar-colors.css"
+output_path = "~/.config/wlogout/colors.css"

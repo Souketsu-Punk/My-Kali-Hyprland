@@ -1,0 +1,96 @@
+/* Port of the original cyberpunk theme. Colours come from colors.rasi
+   (generated from the wallpaper; defaults = the cyan/purple palette). */
+/* Fallbacks first: if colors.rasi is missing a variable (e.g. an older seeded copy),
+   these values are used. The import below overrides them with the real palette. */
+* {
+    primary: #00e5ff;
+    on-primary: #00363d;
+    secondary: #7c8cf8;
+    tertiary: #c084fc;
+    surface: #11111b;
+    on-surface: #cdd6f4;
+    surface-container: #1e1e2e;
+    outline: #45475a;
+}
+
+@import "colors.rasi"
+
+configuration {
+    modi: "drun";
+    show-icons: true;
+    icon-theme: "Papirus";
+    display-drun: "APPS";
+}
+
+* {
+    bg:       @surface;
+    panel:    @surface-container;
+    selected: @primary;
+    purple:   @tertiary;
+    text:     @on-surface;
+    muted:    @outline;
+
+    background-color: @bg;
+    text-color: @text;
+    font: "JetBrains Mono 11";
+}
+
+window {
+    width: 600px;
+    border: 2px;
+    border-color: @purple;
+    border-radius: 14px;
+    background-color: @bg;
+}
+
+mainbox {
+    padding: 20px;
+    spacing: 14px;
+    background-color: @bg;
+}
+
+inputbar {
+    padding: 12px;
+    spacing: 10px;
+    border-radius: 10px;
+    background-color: @panel;
+    children: [ prompt, entry ];
+}
+
+prompt {
+    text-color: @selected;
+}
+
+entry {
+    placeholder: "Search...";
+    placeholder-color: @muted;
+}
+
+listview {
+    columns: 1;
+    lines: 6;
+    fixed-height: true;
+    spacing: 6px;
+    background-color: @bg;
+}
+
+element {
+    padding: 10px;
+    border-radius: 8px;
+    background-color: @bg;
+}
+
+element selected {
+    background-color: @selected;
+    text-color: @on-primary;
+}
+
+element-text {
+    background-color: inherit;
+    text-color: inherit;
+}
+
+element-icon {
+    size: 24px;
+    background-color: inherit;
+}

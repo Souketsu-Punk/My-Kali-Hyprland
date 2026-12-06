@@ -1,0 +1,3 @@
+[templates.nvim]
+input_path = "~/.config/matugen/templates/nvim-palette.lua"
+output_path = "~/.config/nvim/lua/rice/palette.lua"

@@ -1,0 +1,159 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 38,
+  "spacing": 6,
+  "margin-top": 6,
+  "margin-left": 10,
+  "margin-right": 10,
+  "modules-left": [
+    "custom/brand",
+    "custom/media",
+    "hyprland/workspaces"
+  ],
+  "modules-center": [
+    "hyprland/window"
+  ],
+  "modules-right": [
+    "network",
+    "pulseaudio",
+    "cpu",
+    "memory",
+    "temperature",
+    "battery",
+    "clock",
+    "tray",
+    "custom/power"
+  ],
+  "custom/brand": {
+    "format": "  SOUKETSU-PUNK",
+    "tooltip": false
+  },
+  "hyprland/workspaces": {
+    "format": "{icon}",
+    "format-icons": {
+      "1": "󰆍",
+      "2": "󰈹",
+      "3": "󰨞",
+      "4": "󰓇",
+      "5": "󰭹",
+      "6": "󰉋",
+      "7": "󰒃",
+      "8": "󰙯",
+      "9": "󰎄",
+      "10": "󰊠",
+      "active": "󰪥",
+      "default": "󰑊"
+    },
+    "persistent-workspaces": {
+      "*": 5
+    },
+    "all-outputs": true,
+    "disable-scroll": true,
+    "show-special": false
+  },
+  "hyprland/window": {
+    "format": "󰣆  {}",
+    "max-length": 45,
+    "separate-outputs": true,
+    "rewrite": {
+      "(.*) — Mozilla Firefox": "Firefox",
+      "(.*) - Visual Studio Code": "VS Code"
+    }
+  },
+  "network": {
+    "format-wifi": "󰤨  {signalStrength}%",
+    "format-ethernet": "󰈀  Connected",
+    "format-disconnected": "󰤭  Offline",
+    "tooltip-format": "{ifname}: {ipaddr}",
+    "tooltip-format-wifi": "{essid}  ({signalStrength}%)\n{ifname}: {ipaddr}",
+    "format-alt": "{ifname}: {ipaddr}",
+    "on-click-right": "~/.config/waybar/scripts/wifi-menu.sh",
+    "interval": 5
+  },
+  "pulseaudio": {
+    "format": "{icon} {volume}%",
+    "format-muted": "󰝟  Muted",
+    "format-bluetooth": "󰂯 {volume}%",
+    "format-bluetooth-muted": "󰂲 Muted",
+    "format-icons": {
+      "headphone": "󰋋",
+      "hands-free": "󰋎",
+      "headset": "󰋎",
+      "default": [
+        "󰕿",
+        "󰖀",
+        "󰕾"
+      ]
+    },
+    "on-click": "pavucontrol",
+    "scroll-step": 5
+  },
+  "cpu": {
+    "format": "󰍛  {usage}%",
+    "tooltip": true,
+    "interval": 2
+  },
+  "memory": {
+    "format": "󰘚  {}%",
+    "tooltip-format": "Memory usage: {used:0.1f}GiB / {total:0.1f}GiB",
+    "interval": 5
+  },
+  "temperature": {
+    "critical-threshold": 80,
+    "format": "󰔏  {temperatureC}°C",
+    "format-critical": "󰸁  {temperatureC}°C",
+    "tooltip": true
+  },
+  "battery": {
+    "states": {
+      "warning": 30,
+      "critical": 15
+    },
+    "format": "{icon}  {capacity}%",
+    "format-charging": "󰂄  {capacity}%",
+    "format-plugged": "󰚥  {capacity}%",
+    "format-alt": "{time} {icon}",
+    "format-icons": [
+      "󰂎",
+      "󰁺",
+      "󰁻",
+      "󰁼",
+      "󰁽",
+      "󰁾",
+      "󰁿",
+      "󰂀",
+      "󰂁",
+      "󰂂",
+      "󰁹"
+    ],
+    "tooltip": true
+  },
+  "clock": {
+    "format": "󰥔  {:%H:%M}",
+    "format-alt": "󰃭  {:%a, %d %b %Y}",
+    "tooltip-format": "<big>{:%B %Y}</big>\n<tt>{calendar}</tt>",
+    "interval": 60
+  },
+  "tray": {
+    "icon-size": 16,
+    "spacing": 8
+  },
+  "custom/power": {
+    "format": "⏻",
+    "tooltip": true,
+    "tooltip-format": "Power menu",
+    "on-click": "wlogout"
+  },
+  "custom/media": {
+    "format": "󰎆  {}",
+    "exec": "playerctl metadata --format '{{artist}} — {{title}}' 2>/dev/null || echo 'Nothing playing'",
+    "interval": 2,
+    "max-length": 38,
+    "escape": true,
+    "tooltip": true,
+    "on-click": "playerctl play-pause",
+    "on-click-middle": "playerctl previous",
+    "on-click-right": "playerctl next"
+  }
+}

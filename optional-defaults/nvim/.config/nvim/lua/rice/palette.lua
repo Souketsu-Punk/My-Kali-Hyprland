@@ -1,0 +1,22 @@
+-- rice-default palette: replaced when you pick a wallpaper.
+return {
+	bg = "#11111b",
+	bg_alt = "#1e1e2e",
+	bg_hi = "#28283a",
+	fg = "#cdd6f4",
+	fg_dim = "#a6adc8",
+	outline = "#6c7086",
+	outline_variant = "#45475a",
+	primary = "#00e5ff",
+	on_primary = "#00363d",
+	primary_container = "#004f58",
+	on_primary_container = "#97f0ff",
+	secondary = "#7c8cf8",
+	secondary_container = "#3a4393",
+	on_secondary_container = "#dfe0ff",
+	tertiary = "#c084fc",
+	tertiary_container = "#5b2b8c",
+	on_tertiary_container = "#f0dbff",
+	error = "#f38ba8",
+	error_container = "#93000a",
+}

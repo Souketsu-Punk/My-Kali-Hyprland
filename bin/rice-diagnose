@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# rice-diagnose: collect everything useful about login hangs and hyprlock problems into ONE text file.
+#
+# Works from a text console too: if the desktop freezes, press Ctrl+Alt+F3, log in, run:  rice-diagnose
+# (if the machine was power-cycled, logs of the PREVIOUS boot are included when your system keeps them).
+# Read the file before sharing it: it contains your username and paths, but no passwords.
+set +e
+
+OUT="$HOME/rice-diagnose-$(date +%Y%m%d-%H%M%S).txt"
+RUNDIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+sect() { printf '\n==================== %s ====================\n' "$1"; }
+run()  { "$@" 2>&1; }
+
+{
+echo "rice-diagnose  $(date)"
+echo "tty: $(tty 2>/dev/null)   user: $(id -un)   XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-unset}"
+
+sect "System"
+run uname -sr
+grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release 2>/dev/null
+echo "virtualisation: $(systemd-detect-virt 2>/dev/null || echo unknown)"
+run bash -c 'lspci -nnk 2>/dev/null | grep -A3 -iE "vga|3d controller|display controller"'
+
+sect "Versions"
+for c in Hyprland hyprlock hypridle waybar matugen; do
+  if command -v "$c" >/dev/null 2>&1; then printf '%-10s %s\n' "$c" "$("$c" --version 2>&1 | head -n1)"; else printf '%-10s not installed\n' "$c"; fi
+done
+run bash -c "dpkg-query -W -f='\${Package} \${Version}\n' 'hypr*' 'xdg-desktop-portal*' 'nvidia-driver*' 'libgl1-mesa-dri' 2>/dev/null"
+
+sect "Login manager and session"
+echo "default display manager: $(cat /etc/X11/default-display-manager 2>/dev/null || echo unknown)"
+echo "display-manager service: $(systemctl is-active display-manager 2>/dev/null)"
+run bash -c 'ls -1 /usr/share/wayland-sessions/ 2>/dev/null'
+run loginctl list-sessions --no-legend
+if [ -n "${XDG_SESSION_ID:-}" ]; then run loginctl show-session "$XDG_SESSION_ID" -p Type -p Class -p State -p Active -p Service; fi
+
+sect "Left-over processes (after a logout there should be none of these from the old session)"
+run bash -c "ps -eo pid,ppid,etimes,stat,comm --sort=start_time | grep -E 'Hyprland|waybar|swaybg|hyprlock|hypridle|hyprpolkit|rice-|mako|dunst|swaync|xdg-desktop-portal' | grep -v grep"
+echo "(columns: pid ppid seconds-running state command)"
+
+sect "rice settings"
+[ -e "$HOME/.config/hypr/.rice-safe" ] && echo "SAFE MODE is ON (autostart disabled)" || echo "safe mode off"
+[ -e "$HOME/.local/state/rice/tutorial-dismissed" ] && echo "tutorial popup: dismissed" || echo "tutorial popup: shows at login"
+
+sect "hyprlock: PAM (a bad PAM file is a known cause of hyprlock crashes)"
+if [ -f /etc/pam.d/hyprlock ]; then
+  echo "--- /etc/pam.d/hyprlock"; cat /etc/pam.d/hyprlock
+  head -n1 /etc/pam.d/hyprlock | grep -q '^#%PAM-1.0' || echo ">> WARNING: first line is not '#%PAM-1.0'"
+  grep -qE '^account' /etc/pam.d/hyprlock || echo ">> NOTE: no 'account' line (reported upstream as a crash cause on some distros)"
+  grep -qE '^session' /etc/pam.d/hyprlock || echo ">> NOTE: no 'session' line (reported upstream as a crash cause on some distros)"
+else
+  echo ">> /etc/pam.d/hyprlock does NOT exist: hyprlock cannot authenticate you"
+fi
+
+sect "hyprlock / hypridle configuration"
+for f in "$HOME/.config/hypr/hyprlock.conf" "$HOME/.config/hypr/hypridle.conf"; do
+  [ -f "$f" ] && echo "found: $f ($(wc -l < "$f") lines)" || echo "missing: $f"
+done
+echo "hypridle running: $(pgrep -x hypridle >/dev/null && echo yes || echo no)   hyprlock running: $(pgrep -x hyprlock >/dev/null && echo yes || echo no)"
+grep -rhoE 'hyprlock|swaylock|loginctl lock-session' "$HOME/.config/hypr/" 2>/dev/null | sort | uniq -c
+
+sect "Hyprland crash reports"
+ls -lt "$HOME"/.cache/hyprland/*rash* 2>/dev/null | head -n 5
+latest="$(ls -t "$HOME"/.cache/hyprland/*rash* 2>/dev/null | head -n1)"
+[ -n "$latest" ] && { echo "--- newest: $latest (first 60 lines)"; head -n 60 "$latest"; } || echo "none found"
+
+sect "Hyprland logs (problems only; the touchpad/cursor debug noise is removed)"
+ls -la "$RUNDIR"/hypr/*/ 2>/dev/null | head -n 20
+for d in $(ls -dt "$RUNDIR"/hypr/*/ 2>/dev/null | head -n 2); do
+  echo "--- ${d}hyprland.log: first 25 lines (startup)"
+  grep -vE 'libinput|Cursor buffer' "${d}hyprland.log" 2>/dev/null | head -n 25
+  echo "--- ${d}hyprland.log: errors / warnings"
+  grep -vE 'libinput|Cursor buffer' "${d}hyprland.log" 2>/dev/null | grep -iE 'ERR|WARN|CRIT|crash|segfault|fail|cannot|unable' | tail -n 40
+done
+
+sect "System log: this boot (warnings and worse, filtered)"
+run bash -c "journalctl -b 0 --no-pager -p warning 2>/dev/null | grep -iE 'hyprland|hyprlock|hypridle|pam_|segfault|coredump|lightdm|sddm|gdm|greetd|drm|amdgpu|nouveau|nvidia|i915|logind' | tail -n 80"
+
+sect "System log: PREVIOUS boot (shows what happened before a forced power-off)"
+if journalctl --list-boots 2>/dev/null | grep -q -- '-1'; then
+  run bash -c "journalctl -b -1 --no-pager -p warning 2>/dev/null | grep -iE 'hyprland|hyprlock|hypridle|pam_|segfault|coredump|lightdm|sddm|gdm|greetd|drm|amdgpu|nouveau|nvidia|i915|logind' | tail -n 80"
+else
+  echo "No previous boot in the journal: it is not persistent. To keep logs across reboots run:"
+  echo "  sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald"
+fi
+
+sect "PREVIOUS boot: session and logout events (what happened around a logout)"
+if journalctl --list-boots 2>/dev/null | grep -q -- '-1'; then
+  run bash -c "journalctl -b -1 --no-pager 2>/dev/null | grep -iE 'logind|lightdm|session|logged out|Removed|terminate|hyprland|hyprlock|wlogout|portal' | tail -n 80"
+  sect "PREVIOUS boot: the last 120 log lines before it ended (unfiltered)"
+  run bash -c "journalctl -b -1 --no-pager -n 120 2>/dev/null"
+else
+  echo "no previous boot in the journal"
+fi
+
+sect "hyprlock crash evidence"
+echo "hyprlock: $(hyprlock --version 2>&1 | head -n1)"
+echo "core files go to: $(cat /proc/sys/kernel/core_pattern 2>/dev/null)"
+run bash -c "journalctl -b 0 --no-pager -g 'hyprlock|pam_|unix_chkpwd|faillock' 2>/dev/null | tail -n 40"
+echo "--- test the PAM service WITHOUT hyprlock (separates a PAM problem from a hyprlock bug):"
+if command -v pamtester >/dev/null 2>&1; then echo "pamtester is installed: run  pamtester hyprlock $(id -un) authenticate"; else echo "install it with: sudo apt install pamtester   then: pamtester hyprlock $(id -un) authenticate"; fi
+echo "--- available hyprlock versions:"; run bash -c "apt-cache policy hyprlock 2>/dev/null | head -n 6"
+echo "--- where hyprlock comes from:"
+type -a hyprlock 2>&1
+hp="$(readlink -f "$(command -v hyprlock)" 2>/dev/null)"
+echo "owned by an apt package? $(dpkg -S "$hp" 2>&1 | head -n1)"
+echo "hypr libraries it loads:"; ldd "$hp" 2>&1 | grep -iE 'hypr|not found'
+echo "--- hypridle:"; run bash -c "apt-cache policy hypridle 2>/dev/null | head -n 4"; type -a hypridle 2>&1 | head -n 3
+echo "--- hand-built Hypr files in /usr/local (these shadow the packaged ones):"
+ls -la /usr/local/bin 2>/dev/null | grep -i hypr
+ls -la /usr/local/lib 2>/dev/null | grep -i hypr
+echo "--- packaged Hypr libraries:"; run bash -c "dpkg-query -W -f='\${Package} \${Version}\n' 'libhypr*' 2>/dev/null"
+echo "--- libraries the running compositor loads (a /usr/local path here means a hand-built lib is used):"
+ldd "$(readlink -f "$(command -v Hyprland)")" 2>&1 | grep -iE 'hypr|not found' 
+
+sect "kali-rice session logs (heartbeat every 5 s: the LAST line shows when the system or the desktop stopped)"
+echo "this boot started at: $(uptime -s 2>/dev/null)"
+ls -lt "$HOME"/.local/state/rice/session-logs/*.log 2>/dev/null | head -n 6
+for f in $(ls -t "$HOME"/.local/state/rice/session-logs/*.log 2>/dev/null | head -n 2); do
+  echo "--- $f: header"; head -n 6 "$f"
+  echo "--- $f: last 40 lines"; tail -n 40 "$f"
+done
+[ -z "$(ls "$HOME"/.local/state/rice/session-logs/*.log 2>/dev/null)" ] && echo "no session logs yet (they are created at the next login)"
+
+sect "LightDM log, session errors, failed services"
+if [ -r /var/log/lightdm/lightdm.log ]; then echo "--- /var/log/lightdm/lightdm.log (last 60 lines)"; tail -n 60 /var/log/lightdm/lightdm.log
+else echo "cannot read /var/log/lightdm/lightdm.log; try:  sudo tail -n 80 /var/log/lightdm/lightdm.log"; fi
+for f in "$HOME/.xsession-errors" "$HOME/.xsession-errors.old"; do [ -f "$f" ] && { echo "--- $f (last 30 lines)"; tail -n 30 "$f"; }; done
+run systemctl --failed --no-pager
+run systemctl --user --failed --no-pager
+
+sect "Hibernate readiness"
+echo "can-hibernate: $(systemctl can-hibernate 2>&1)"; run swapon --show; run free -h
+
+sect "Power menu, lock screen and logout wiring"
+if [ -f "$HOME/.config/wlogout/layout" ]; then
+  echo "--- wlogout actions ($HOME/.config/wlogout/layout)"; grep -E '"label"|"action"' "$HOME/.config/wlogout/layout"
+else
+  echo "no ~/.config/wlogout/layout (wlogout uses its built-in defaults, e.g. swaylock and 'loginctl terminate-user')"
+fi
+echo "uwsm installed: $(command -v uwsm >/dev/null 2>&1 && echo yes || echo no)   hyprshutdown installed: $(command -v hyprshutdown >/dev/null 2>&1 && echo yes || echo no)"
+if [ -f "$HOME/.local/state/rice/hyprlock.log" ]; then echo "--- last lines of rice-lock's hyprlock log"; tail -n 25 "$HOME/.local/state/rice/hyprlock.log"; else echo "no hyprlock log yet (rice-lock writes one)"; fi
+
+sect "Recent crashes (coredumps)"
+run bash -c "coredumpctl list --no-pager 2>/dev/null | tail -n 10" || true
+} > "$OUT" 2>&1
+
+echo "Saved: $OUT"
+echo "Look through it, then share it (or the parts you are comfortable with)."

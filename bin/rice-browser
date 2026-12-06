@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# rice-browser: open the system's DEFAULT web browser (SUPER+B).
+# Change your default with:  xdg-settings set default-web-browser <name>.desktop
+#                       or:  xdg-mime default <name>.desktop x-scheme-handler/http x-scheme-handler/https
+set -u
+
+notify() {
+  if command -v notify-send >/dev/null 2>&1; then notify-send -a rice "$1" "${2:-}" || true; fi
+}
+
+desktop=""
+# xdg-mime works on any desktop; xdg-settings refuses desktops it does not know (like Hyprland).
+if command -v xdg-mime >/dev/null 2>&1; then
+  for mime in x-scheme-handler/https x-scheme-handler/http text/html; do
+    desktop="$(xdg-mime query default "$mime" 2>/dev/null || true)"
+    [[ -n "$desktop" ]] && break
+  done
+fi
+if [[ -z "$desktop" ]] && command -v xdg-settings >/dev/null 2>&1; then
+  desktop="$(xdg-settings get default-web-browser 2>/dev/null || true)"
+fi
+
+launch_desktop_file() {
+  local id="${1%.desktop}" dir path
+  if command -v gtk-launch >/dev/null 2>&1; then
+    exec gtk-launch "$id"
+  fi
+  if command -v gio >/dev/null 2>&1; then
+    IFS=: read -ra dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for dir in "${dirs[@]}"; do
+      path="$dir/applications/$id.desktop"
+      [[ -f "$path" ]] && exec gio launch "$path"
+    done
+  fi
+}
+
+if [[ -n "$desktop" ]]; then
+  launch_desktop_file "$desktop"
+fi
+
+# Fallbacks: Debian's alternatives system first, then well-known browsers.
+for b in x-www-browser firefox-esr firefox brave-browser chromium librewolf; do
+  if command -v "$b" >/dev/null 2>&1; then exec "$b"; fi
+done
+
+notify "No web browser found" "Install one (e.g. sudo apt install firefox-esr)"
+echo "rice-browser: no web browser found" >&2
+exit 1

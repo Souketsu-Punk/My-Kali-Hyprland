@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# rice-volume up|down|mute|mic-mute: volume keys that work on PipeWire (wpctl) AND PulseAudio (pactl).
+set -u
+
+notify() {
+  if command -v notify-send >/dev/null 2>&1; then notify-send -a rice "$1" "${2:-}" || true; fi
+}
+
+backend=""
+if command -v wpctl >/dev/null 2>&1 && wpctl status >/dev/null 2>&1; then
+  backend="wpctl"
+elif command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; then
+  backend="pactl"
+else
+  notify "No audio server found" "Neither PipeWire (wpctl) nor PulseAudio (pactl) is running."
+  exit 1
+fi
+
+action="${1:-}"
+case "$backend:$action" in
+  wpctl:up)       exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+ ;;
+  wpctl:down)     exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
+  wpctl:mute)     exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+  wpctl:mic-mute) exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle ;;
+  pactl:up)
+    # never push the volume above 100%
+    cur="$(pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | grep -oE '[0-9]+%' | head -n1 | tr -d '%')"
+    if (( ${cur:-0} + 5 > 100 )); then exec pactl set-sink-volume @DEFAULT_SINK@ 100%; fi
+    exec pactl set-sink-volume @DEFAULT_SINK@ +5% ;;
+  pactl:down)     exec pactl set-sink-volume @DEFAULT_SINK@ -5% ;;
+  pactl:mute)     exec pactl set-sink-mute @DEFAULT_SINK@ toggle ;;
+  pactl:mic-mute) exec pactl set-source-mute @DEFAULT_SOURCE@ toggle ;;
+  *) echo "usage: rice-volume up|down|mute|mic-mute" >&2; exit 2 ;;
+esac

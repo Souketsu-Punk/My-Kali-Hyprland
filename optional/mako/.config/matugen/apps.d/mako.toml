@@ -1,0 +1,3 @@
+[templates.mako]
+input_path = "~/.config/matugen/templates/mako-config"
+output_path = "~/.config/mako/config"

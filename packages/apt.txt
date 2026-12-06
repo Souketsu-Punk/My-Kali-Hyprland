@@ -1,0 +1,58 @@
+# What install.sh installs with apt (Debian family: Kali, Debian, Ubuntu).
+#
+#   [!]package[|command]
+#
+#   !        required: the installer stops, before changing anything, if it cannot be had
+#   |command if that command already exists (installed by ANY means, e.g. built by hand), the package is skipped
+#   no |cmd  the package is skipped only if apt already has it installed
+#
+# Anything already present is skipped. Anything your sources do not offer is reported and skipped.
+# NOT installed on purpose: NetworkManager and PulseAudio/PipeWire replacements (changing those can break
+# your networking or sound). The installer only reports them.
+
+# --- compositor and Wayland plumbing ---
+!hyprland|Hyprland
+xdg-desktop-portal
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+hyprpolkitagent
+xwayland|Xwayland
+qt6-wayland
+qtwayland5
+
+# --- lock screen ---
+hyprlock|hyprlock
+
+# --- bar, launcher, terminal, wallpaper, power menu ---
+!waybar|waybar
+!rofi|rofi
+!kitty|kitty
+!swaybg|swaybg
+wlogout|wlogout
+
+# --- helpers used by keybinds and the bar ---
+wl-clipboard|wl-copy
+grim|grim
+slurp|slurp
+brightnessctl|brightnessctl
+playerctl|playerctl
+pavucontrol|pavucontrol
+libnotify-bin|notify-send
+xdg-utils|xdg-mime
+libgtk-3-bin|gtk-launch
+
+# --- theming ---
+matugen|matugen
+papirus-icon-theme
+
+# --- fonts (the Nerd Font is downloaded separately) ---
+fonts-jetbrains-mono
+fonts-font-awesome
+fonts-noto-color-emoji
+fontconfig|fc-cache
+curl|curl
+xz-utils|xz
+
+# --- tutorial window ---
+python3-gi
+gir1.2-gtk-3.0

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# rice-sessionlog: keep a small log of each desktop session ON DISK, so it survives a freeze and a forced power-off
+# (Hyprland's own log lives in memory-only storage and is lost on reboot).
+#
+#   rice-sessionlog               start logging (started automatically at login)
+#   rice-sessionlog --note TEXT   add a line to the current session log
+#
+# Every 5 seconds it writes a "heartbeat": time, whether the login session is active, the state of the Hyprland
+# process, what the kernel has it waiting on, load, and the power state of each GPU. If the computer freezes, the
+# LAST heartbeat shows when, and whether it was the whole machine or just the desktop.
+# Logs: ~/.local/state/rice/session-logs/ (newest 8 kept). Disable: touch ~/.config/hypr/.rice-nolog
+set -u
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/rice"
+DIR="$STATE_DIR/session-logs"
+CUR="$STATE_DIR/session-log-current"
+INTERVAL="${RICE_SESSIONLOG_INTERVAL:-5}"
+mkdir -p "$DIR"
+
+if [[ "${1:-}" == "--note" ]]; then
+  f="$(cat "$CUR" 2>/dev/null || true)"
+  if [[ -n "$f" && -f "$f" ]]; then printf '%s NOTE %s\n' "$(date +%T)" "${2:-}" >> "$f"; fi
+  exit 0
+fi
+
+[[ -e "$HOME/.config/hypr/.rice-nolog" ]] && exit 0
+
+# a background recorder must never keep its caller's terminal or pipes open
+exec >/dev/null 2>&1
+
+# one logger at a time
+exec 9>"$STATE_DIR/sessionlog.lock"
+flock -n 9 || exit 0
+
+# keep only the newest 8 logs
+ls -1t "$DIR"/*.log 2>/dev/null | tail -n +9 | xargs -r rm -f
+
+log="$DIR/$(date +%Y%m%d-%H%M%S).log"
+echo "$log" > "$CUR"
+{
+  echo "kali-rice session log"
+  date
+  uname -sr
+  echo "user=$(id -un) session=${XDG_SESSION_ID:-?} type=${XDG_SESSION_TYPE:-?} desktop=${XDG_CURRENT_DESKTOP:-?} boot-uptime=$(cut -d' ' -f1 /proc/uptime)s"
+  echo "$(Hyprland --version 2>&1 | head -n1 | cut -c1-90)"
+  echo "-----"
+} > "$log"
+
+beat() {
+  local pid="" stat="" wchan="" cpu="" act="" gpu="" c
+  pid="$(pgrep -u "$(id -u)" -x Hyprland 2>/dev/null | head -n1)"
+  if [[ -n "$pid" ]]; then
+    stat="$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')"
+    wchan="$(ps -o wchan= -p "$pid" 2>/dev/null | tr -d ' ')"
+    cpu="$(ps -o pcpu= -p "$pid" 2>/dev/null | tr -d ' ')"
+  fi
+  act="$(loginctl show-session "${XDG_SESSION_ID:-}" -p Active --value 2>/dev/null)"
+  for c in /sys/class/drm/card[0-9]/device/power/runtime_status; do
+    [[ -r "$c" ]] && gpu+="$(basename "$(dirname "$(dirname "$(dirname "$c")")")")=$(cat "$c") "
+  done
+  printf '%s hb active=%s hypr=%s:%s wchan=%s cpu=%s load=%s gpu: %s\n' \
+    "$(date +%T)" "${act:-?}" "${pid:-none}" "${stat:-?}" "${wchan:-?}" "${cpu:-?}" "$(cut -d' ' -f1 /proc/loadavg)" "${gpu:-?}"
+}
+
+( while sleep "$INTERVAL"; do beat >> "$log"; done ) >/dev/null 2>&1 &
+HB=$!
+PL=""
+# Stops the heartbeat AND the whole log-following pipeline (tail | grep | head) when this script ends.
+cleanup() {
+  kill "$HB" 2>/dev/null
+  if [[ -n "$PL" ]]; then kill -- -"$PL" 2>/dev/null; fi
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT HUP
+
+# Hyprland's log, without the touchpad/cursor debug noise
+rd="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr"
+hlog="$rd/${HYPRLAND_INSTANCE_SIGNATURE:-none}/hyprland.log"
+[[ -f "$hlog" ]] || hlog="$(ls -t "$rd"/*/hyprland.log 2>/dev/null | head -n1)"
+if [[ -n "$hlog" && -f "$hlog" ]]; then
+  # own process group, so cleanup() can stop all three programs of the pipeline at once
+  setsid bash -c 'tail -n +1 -F "$1" 2>/dev/null | grep --line-buffered -vE "libinput|Cursor buffer|debounce" | stdbuf -o0 head -c 4000000 >> "$2"' _ "$hlog" "$log" >/dev/null 2>&1 &
+  PL=$!
+  wait "$PL"
+else
+  echo "(no hyprland.log found)" >> "$log"
+  wait "$HB"
+fi
