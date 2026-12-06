@@ -10,7 +10,7 @@
 # NOT installed on purpose: NetworkManager and PulseAudio/PipeWire replacements (changing those can break
 # your networking or sound). The installer only reports them.
 
-# --- compositor and Wayland plumbing ---
+#  compositor and Wayland plumbing 
 !hyprland|Hyprland
 xdg-desktop-portal
 xdg-desktop-portal-hyprland
@@ -20,17 +20,17 @@ xwayland|Xwayland
 qt6-wayland
 qtwayland5
 
-# --- lock screen ---
+#  lock screen
 hyprlock|hyprlock
 
-# --- bar, launcher, terminal, wallpaper, power menu ---
+#  bar, launcher, terminal, wallpaper, power menu
 !waybar|waybar
 !rofi|rofi
 !kitty|kitty
 !swaybg|swaybg
 wlogout|wlogout
 
-# --- helpers used by keybinds and the bar ---
+#  helpers used by keybinds and the bar
 wl-clipboard|wl-copy
 grim|grim
 slurp|slurp
@@ -41,11 +41,11 @@ libnotify-bin|notify-send
 xdg-utils|xdg-mime
 libgtk-3-bin|gtk-launch
 
-# --- theming ---
+#  theming
 matugen|matugen
 papirus-icon-theme
 
-# --- fonts (the Nerd Font is downloaded separately) ---
+#  fonts (the Nerd Font is downloaded separately)
 fonts-jetbrains-mono
 fonts-font-awesome
 fonts-noto-color-emoji
@@ -53,6 +53,6 @@ fontconfig|fc-cache
 curl|curl
 xz-utils|xz
 
-# --- tutorial window ---
+# tutorial window
 python3-gi
 gir1.2-gtk-3.0
