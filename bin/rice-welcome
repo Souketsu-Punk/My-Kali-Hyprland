@@ -326,6 +326,9 @@ def build_help():
         heading("First step"),
         markup("Run <tt>rice-wallpaper doctor</tt> in a terminal. It checks tools, templates and the "
                "generated colour files, and shows the last matugen error.", "body"),
+        heading("Top bar did not start"),
+        markup("Start it manually with <tt>waybar &gt;/tmp/waybar.log 2&gt;&amp;1 &amp; disown</tt>. "
+               "It should auto-start on the next login.", "body"),
         heading("Colours do not change"),
         markup("Run <tt>rice-wallpaper regen</tt> and read the output. The full log is in "
                "<tt>~/.local/state/rice/matugen.log</tt>.", "body"),

@@ -76,7 +76,8 @@ hlog="$rd/${HYPRLAND_INSTANCE_SIGNATURE:-none}/hyprland.log"
 [[ -f "$hlog" ]] || hlog="$(ls -t "$rd"/*/hyprland.log 2>/dev/null | head -n1)"
 if [[ -n "$hlog" && -f "$hlog" ]]; then
   # own process group, so cleanup() can stop all three programs of the pipeline at once
-  setsid bash -c 'tail -n +1 -F "$1" 2>/dev/null | grep --line-buffered -vE "libinput|Cursor buffer|debounce" | stdbuf -o0 head -c 4000000 >> "$2"' _ "$hlog" "$log" >/dev/null 2>&1 &
+  # keep libinput errors (useful for diagnosing dead-input sessions), drop only noisy motion spam
+  setsid bash -c 'tail -n +1 -F "$1" 2>/dev/null | grep --line-buffered -vE "Cursor buffer|debounce" | stdbuf -o0 head -c 4000000 >> "$2"' _ "$hlog" "$log" >/dev/null 2>&1 & 
   PL=$!
 else
   echo "(no hyprland.log found)" >> "$log"
