@@ -62,12 +62,9 @@ beat() {
     "$(date +%T)" "${act:-?}" "${pid:-none}" "${stat:-?}" "${wchan:-?}" "${cpu:-?}" "$(cut -d' ' -f1 /proc/loadavg)" "${gpu:-?}"
 }
 
-( while sleep "$INTERVAL"; do beat >> "$log"; done ) >/dev/null 2>&1 &
-HB=$!
 PL=""
-# Stops the heartbeat AND the whole log-following pipeline (tail | grep | head) when this script ends.
+# Stops the log-following pipeline (tail | grep | head) when this script ends.
 cleanup() {
-  kill "$HB" 2>/dev/null
   if [[ -n "$PL" ]]; then kill -- -"$PL" 2>/dev/null; fi
 }
 trap cleanup EXIT
@@ -79,10 +76,21 @@ hlog="$rd/${HYPRLAND_INSTANCE_SIGNATURE:-none}/hyprland.log"
 [[ -f "$hlog" ]] || hlog="$(ls -t "$rd"/*/hyprland.log 2>/dev/null | head -n1)"
 if [[ -n "$hlog" && -f "$hlog" ]]; then
   # own process group, so cleanup() can stop all three programs of the pipeline at once
-  setsid bash -c 'tail -n +1 -F "$1" 2>/dev/null | grep --line-buffered -vE "libinput|Cursor buffer|debounce" | stdbuf -o0 head -c 4000000 >> "$2"' _ "$hlog" "$log" >/dev/null 2>&1 &
+  # keep libinput errors (useful for diagnosing dead-input sessions), drop only noisy motion spam
+  setsid bash -c 'tail -n +1 -F "$1" 2>/dev/null | grep --line-buffered -vE "Cursor buffer|debounce" | stdbuf -o0 head -c 4000000 >> "$2"' _ "$hlog" "$log" >/dev/null 2>&1 & 
   PL=$!
-  wait "$PL"
 else
   echo "(no hyprland.log found)" >> "$log"
-  wait "$HB"
 fi
+
+# Heartbeat loop in the main process. Exit when this session is no longer active so the
+# logger (and its tail pipeline) never keeps the old login session alive after logout.
+while sleep "$INTERVAL"; do
+  beat >> "$log"
+  act="$(loginctl show-session "${XDG_SESSION_ID:-}" -p Active --value 2>/dev/null)"
+  if [[ "$act" != "yes" && "$act" != "activating" ]]; then
+    sleep "$INTERVAL"
+    act2="$(loginctl show-session "${XDG_SESSION_ID:-}" -p Active --value 2>/dev/null)"
+    [[ "$act2" != "yes" && "$act2" != "activating" ]] && exit 0
+  fi
+done

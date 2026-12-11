@@ -517,6 +517,49 @@ setup_hyprlock_pam() {
   fi
 }
 
+install_session_wrapper() {
+  # Fix relogin "no keyboard/mouse" race: on some DMs the logind session is not active yet when
+  # Hyprland starts, so libinput rejects all input devices. We wrap start-hyprland with a tiny wait.
+  # This is done safely: absolute paths, no login shell, only patches the known default Exec line,
+  # and backs up the original desktop entry once.
+  local wrapper_src="$REPO/bin/rice-session"
+  local wrapper_dst="/usr/local/bin/rice-session"
+  local dst="/usr/share/wayland-sessions/hyprland.desktop"
+  local bak="/usr/share/wayland-sessions/hyprland.desktop.pre-kali-rice"
+  [[ -f "$wrapper_src" ]] || return 0
+  command -v start-hyprland >/dev/null 2>&1 || return 0
+  [[ -f "$dst" ]] || return 0
+
+  if ((DRY)); then
+    printf '   [dry-run] install %s -> %s\n' "$wrapper_src" "$wrapper_dst"
+    printf '   [dry-run] patch %s to use %s (backup: %s)\n' "$dst" "$wrapper_dst" "$bak"
+    return 0
+  fi
+
+  if ! sudo install -m 0755 "$wrapper_src" "$wrapper_dst"; then
+    warn "Could not install $wrapper_dst (sudo failed). Relogin input-race fix not applied."
+    return 0
+  fi
+
+  if grep -q '^Exec=/usr/local/bin/rice-session$' "$dst"; then
+    info "Hyprland session wrapper already installed ($dst)"
+    return 0
+  fi
+  if ! grep -q '^Exec=/usr/bin/start-hyprland$' "$dst"; then
+    info "Hyprland session entry has a custom Exec; leaving it alone ($dst)"
+    return 0
+  fi
+
+  if [[ ! -f "$bak" ]]; then
+    sudo cp "$dst" "$bak" || warn "Could not back up $dst"
+  fi
+  if sudo sed -i 's|^Exec=/usr/bin/start-hyprland$|Exec=/usr/local/bin/rice-session|' "$dst"; then
+    info "Installed relogin-safe Hyprland session wrapper ($dst)"
+  else
+    warn "Could not patch $dst. Relogin input-race fix not applied."
+  fi
+}
+
 check_hyprlock_origin() {
   # A hyprlock built or copied by hand can crash (heap corruption) against the system libraries,
   # and a hand-built copy in /usr/local/bin silently shadows the packaged one.
@@ -612,6 +655,7 @@ main() {
   seed_defaults
   link_optional
   setup_hyprlock_pam
+  install_session_wrapper
   check_hyprlock_origin
   seed_wallpapers
 

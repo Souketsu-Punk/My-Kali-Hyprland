@@ -26,7 +26,8 @@
     "custom/power"
   ],
   "custom/brand": {
-    "format": "  SOUKETSU-PUNK",
+    "exec": "~/.config/waybar/scripts/brand.sh",
+    "interval": 3600,
     "tooltip": false
   },
   "hyprland/workspaces": {
