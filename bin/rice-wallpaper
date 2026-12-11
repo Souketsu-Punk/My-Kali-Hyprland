@@ -78,14 +78,17 @@ generate_theme() {
   mode="$(read_state "$MODE_FILE" dark)"
   scheme="$(read_state "$SCHEME_FILE" scheme-tonal-spot)"
 
-  # --source-color-index 0: without it matugen can stop and ask which colour to use
-  # (interactive prompt), which fails from a keybind. stdin is closed so it can never hang.
-  if matugen -c "$cfg" image "$img" --mode "$mode" --type "$scheme" --source-color-index 0 \
+  # Pick the most saturated source color automatically (avoids dull dominant backgrounds
+  # and prevents the interactive prompt). stdin is closed so it can never hang.
+  if matugen -c "$cfg" image "$img" --mode "$mode" --type "$scheme" --prefer saturation \
        </dev/null >"$LOG_FILE" 2>&1; then
     return 0
   fi
-  # Older matugen without that flag: retry without it.
+  # Older matugen without --prefer: retry with a fixed source index (no prompt), then plain.
   if grep -qiE "unexpected argument|unrecognized" "$LOG_FILE"; then
+    if matugen -c "$cfg" image "$img" --mode "$mode" --type "$scheme" --source-color-index 0 </dev/null >"$LOG_FILE" 2>&1; then
+      return 0
+    fi
     if matugen -c "$cfg" image "$img" --mode "$mode" --type "$scheme" </dev/null >"$LOG_FILE" 2>&1; then
       return 0
     fi
