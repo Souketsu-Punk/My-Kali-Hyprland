@@ -24,3 +24,7 @@ output_path = "~/.config/rofi/colors.rasi"
 [templates.wlogout]
 input_path = "~/.config/matugen/templates/waybar-colors.css"
 output_path = "~/.config/wlogout/colors.css"
+
+[templates.hyprland_conf]
+input_path = "~/.config/matugen/templates/hypr-colors.conf"
+output_path = "~/.config/hypr/colors.conf"
