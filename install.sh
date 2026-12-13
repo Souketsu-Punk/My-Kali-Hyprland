@@ -8,6 +8,8 @@ MIN_HYPRLAND="0.55.0"
 DRY=0
 SKIP_PKGS=0
 ASSUME_YES=0
+CONFIG_MODE="lua"        # lua (>=0.55) or conf (legacy <0.55)
+HYPRLAND_MODE_NOTE=""
 
 # tools installed with cargo / by this script live here
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
@@ -44,17 +46,21 @@ run()  { if ((DRY)); then printf '   [dry-run] %s\n' "$*"; else "$@"; fi; }
 
 check_hyprland() {
   if ! command -v Hyprland >/dev/null 2>&1; then
-    warn "Hyprland not found. Install it first (see README). This config needs >= $MIN_HYPRLAND (Lua config)."
+    warn "Hyprland not found. Install it first (see README)."
     return 0
   fi
   local ver
   ver="$(Hyprland --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
   if [[ -z "$ver" ]]; then
-    warn "Could not detect the Hyprland version; make sure it is >= $MIN_HYPRLAND."
-  elif [[ "$(printf '%s\n%s\n' "$MIN_HYPRLAND" "$ver" | sort -V | head -n1)" != "$MIN_HYPRLAND" ]]; then
-    warn "Hyprland $ver found, but this config uses the Lua format and needs >= $MIN_HYPRLAND."
+    warn "Could not detect the Hyprland version; assuming Lua config mode."
+    CONFIG_MODE="lua"
+  elif ver_ge "$ver" "$MIN_HYPRLAND"; then
+    CONFIG_MODE="lua"
+    info "Hyprland $ver OK (Lua config)"
   else
-    info "Hyprland $ver OK"
+    CONFIG_MODE="conf"
+    HYPRLAND_MODE_NOTE="Hyprland $ver is older than $MIN_HYPRLAND. Installing the MINIMAL legacy .conf config (many features missing). Upgrade to Hyprland >= $MIN_HYPRLAND and rerun ./install.sh to switch to the full Lua config."
+    warn "$HYPRLAND_MODE_NOTE"
   fi
 }
 
@@ -156,19 +162,21 @@ consider() {   # spec: [!]package[|command]
 }
 
 hyprland_gate() {
-  # The config is Lua, which needs Hyprland >= MIN_HYPRLAND. Decide BEFORE changing anything.
+  # Pick config format based on Hyprland version: Lua for >= MIN_HYPRLAND, legacy .conf for older.
   local have="" cand candv
   if command -v Hyprland >/dev/null 2>&1; then
     have="$(ver_of "$(Hyprland --version 2>/dev/null | head -n1)")"
-    if [[ -z "$have" ]]; then
-      warn "Hyprland is installed but its version could not be read; make sure it is >= $MIN_HYPRLAND."
-      return 0
-    fi
   fi
-  if [[ -n "$have" ]] && ver_ge "$have" "$MIN_HYPRLAND"; then return 0; fi
+
+  if [[ -n "$have" ]] && ver_ge "$have" "$MIN_HYPRLAND"; then
+    CONFIG_MODE="lua"
+    return 0
+  fi
 
   cand="$(pkg_candidate hyprland)"
   candv="$(ver_of "$cand")"
+
+  # New enough Hyprland is available from apt: upgrade/install it and use Lua.
   if [[ -n "$candv" ]] && ver_ge "$candv" "$MIN_HYPRLAND"; then
     if [[ -n "$have" ]]; then
       if pkg_installed hyprland; then
@@ -178,12 +186,30 @@ hyprland_gate() {
         die "A hand-built Hyprland $have is installed, older than $MIN_HYPRLAND which the Lua config needs. Upgrade or remove it yourself, then run ./install.sh again. Nothing was changed."
       fi
     fi
+    CONFIG_MODE="lua"
     return 0
   fi
-  if [[ -z "$cand" ]]; then
-    die "Your package sources do not offer 'hyprland' (typical for Debian stable and Ubuntu). Use Kali or Debian testing/unstable, or install Hyprland $MIN_HYPRLAND or newer yourself and run ./install.sh --no-packages. Nothing was changed."
+
+  # No new-enough Hyprland available. If old Hyprland exists (or old apt candidate), fall back to .conf.
+  if [[ -n "$have" ]]; then
+    CONFIG_MODE="conf"
+    HYPRLAND_MODE_NOTE="Hyprland $have is older than $MIN_HYPRLAND. Installing the MINIMAL legacy .conf config (many features missing). Upgrade to Hyprland >= $MIN_HYPRLAND and rerun ./install.sh to switch to the full Lua config."
+    warn "$HYPRLAND_MODE_NOTE"
+    return 0
   fi
-  die "Your package sources offer Hyprland $cand, which is older than $MIN_HYPRLAND (needed for the Lua config). Nothing was changed."
+
+  if [[ -n "$candv" ]]; then
+    CONFIG_MODE="conf"
+    HYPRLAND_MODE_NOTE="Your package sources offer Hyprland $candv (older than $MIN_HYPRLAND). Installing the MINIMAL legacy .conf config (many features missing). After install, upgrade to Hyprland >= $MIN_HYPRLAND and rerun ./install.sh to switch to the full Lua config."
+    warn "$HYPRLAND_MODE_NOTE"
+    return 0
+  fi
+
+  if [[ -z "$cand" ]]; then
+    die "Your package sources do not offer 'hyprland' (typical for Debian stable and Ubuntu). Use Kali or Debian testing/unstable, or install Hyprland yourself and run ./install.sh --no-packages. Nothing was changed."
+  fi
+
+  die "Could not determine a usable Hyprland version. Nothing was changed."
 }
 
 dynamic_specs() {   # extra packages THIS machine needs, decided from what it already has
@@ -388,13 +414,40 @@ link_pkg_dir() {
   [[ -d "$dir" ]] || return 0
   while IFS= read -r -d '' file; do
     rel="${file#"$dir/"}"
+    # Pick the Hyprland entrypoint for the detected version.
+    if [[ "$rel" == ".config/hypr/hyprland.lua" && "$CONFIG_MODE" != "lua" ]]; then continue; fi
+    if [[ "$rel" == ".config/hypr/hyprland.conf" && "$CONFIG_MODE" != "conf" ]]; then continue; fi
     link_file "$file" "$HOME/$rel"
   done < <(find "$dir" -type f ! -name '.generated-targets' -print0 | sort -z)
 }
 
+cleanup_stale_hypr_entrypoint() {
+  local stale=""
+  if [[ "$CONFIG_MODE" == "lua" ]]; then
+    stale="$HOME/.config/hypr/hyprland.conf"
+  else
+    stale="$HOME/.config/hypr/hyprland.lua"
+  fi
+  if [[ -L "$stale" ]]; then
+    local target
+    target="$(readlink -f "$stale" 2>/dev/null || true)"
+    if [[ "$target" == "$REPO/"* ]]; then
+      run rm -f "$stale"
+      info "Removed stale Hyprland entrypoint for $CONFIG_MODE mode: $stale"
+    fi
+  elif [[ -e "$stale" && "$CONFIG_MODE" == "lua" ]]; then
+    # switching from legacy conf (our managed file) to lua: back it up
+    local rel="${stale#"$HOME"/}"
+    run mkdir -p "$BACKUP_DIR/$(dirname "$rel")"
+    run mv "$stale" "$BACKUP_DIR/$rel"
+    info "Backed up legacy $stale (switched to Lua config)"
+  fi
+}
+
 link_configs() {
   # config/<pkg>/<path-relative-to-$HOME>  ->  $HOME/<path>   (per-file symlinks)
-  info "Linking configs"
+  info "Linking configs ($CONFIG_MODE mode)"
+  cleanup_stale_hypr_entrypoint
   local d
   for d in "$REPO"/config/*/; do link_pkg_dir "${d%/}"; done
 }
@@ -601,9 +654,15 @@ post_checks() {
 
   ver="$(ver_of "$(Hyprland --version 2>/dev/null | head -n1)")"
   if [[ -z "$(find_cmd Hyprland)" ]]; then ck_fail "Hyprland is not installed"
-  elif [[ -z "$ver" ]]; then ck_warn "Hyprland is installed (version unreadable; it must be >= $MIN_HYPRLAND)"
-  elif ver_ge "$ver" "$MIN_HYPRLAND"; then ck_ok "Hyprland $ver"
-  else ck_fail "Hyprland $ver is older than $MIN_HYPRLAND (the Lua config needs the newer one)"; fi
+  elif [[ -z "$ver" ]]; then ck_warn "Hyprland is installed (version unreadable)"
+  elif ver_ge "$ver" "$MIN_HYPRLAND"; then ck_ok "Hyprland $ver (Lua config)"
+  else
+    if [[ "$CONFIG_MODE" == "conf" ]]; then
+      ck_warn "Hyprland $ver is older than $MIN_HYPRLAND: using MINIMAL legacy .conf config (upgrade to >= $MIN_HYPRLAND and rerun ./install.sh for full Lua config)"
+    else
+      ck_fail "Hyprland $ver is older than $MIN_HYPRLAND (the Lua config needs the newer one)"
+    fi
+  fi
 
   sess=""
   for x in /usr/share/wayland-sessions/hyprland.desktop /usr/share/wayland-sessions/hyprland-uwsm.desktop; do
@@ -665,6 +724,11 @@ main() {
   fi
   post_checks
   if ((!SKIP_PKGS)); then final_report; fi
+
+  if [[ "$CONFIG_MODE" == "conf" ]]; then
+    warn "Hyprland is older than $MIN_HYPRLAND: installed the MINIMAL legacy .conf config."
+    warn "Many features are missing compared to the full Lua setup. Upgrade Hyprland to >= $MIN_HYPRLAND, then rerun ./install.sh to switch to the full Lua config."
+  fi
 
   cat <<'DONE'
 
