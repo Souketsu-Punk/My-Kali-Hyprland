@@ -14,7 +14,7 @@ case "$choice" in
   "Random wallpaper")  exec rice-wallpaper random ;;
   "Toggle dark/light") exec rice-wallpaper mode toggle ;;
   "Color scheme")
-    scheme="$(printf '%s\n' scheme-fidelity scheme-vibrant scheme-expressive scheme-content \
+    scheme="$(printf '%s\n' "Souketsu's" scheme-fidelity scheme-vibrant scheme-expressive scheme-content \
       scheme-tonal-spot scheme-fruit-salad scheme-rainbow scheme-neutral scheme-monochrome | menu scheme)"
     [[ -n "$scheme" ]] && exec rice-wallpaper scheme "$scheme"
     ;;
