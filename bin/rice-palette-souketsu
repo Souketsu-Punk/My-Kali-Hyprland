@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""Generate the Souketsu color scheme from a wallpaper.
+
+Souketsu's scheme follows a 60:30:10 rule:
+  - 60% deep greys / monochrome surfaces (dominant base)
+  - 30% muted wallpaper-derived supporting tone
+  - 10% vivid wallpaper accent for highlights
+
+It also keeps white and deep grey neutrals available across the palette.
+Outputs the same files matugen would produce so the rest of the rice works unchanged.
+"""
+from __future__ import annotations
+
+import colorsys
+import math
+import os
+import sys
+from pathlib import Path
+
+try:
+    from PIL import Image
+except Exception as e:
+    print(f"rice-palette-souketsu: Pillow (PIL) is required: {e}", file=sys.stderr)
+    sys.exit(2)
+
+
+def clamp01(x: float) -> float:
+    return max(0.0, min(1.0, x))
+
+
+def rgb_to_hex(rgb: tuple[int, int, int]) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*rgb)
+
+
+def hex_to_rgb(h: str) -> tuple[int, int, int]:
+    h = h.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def srgb_to_lin(c: float) -> float:
+    c = c / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def luminance(rgb: tuple[int, int, int]) -> float:
+    r, g, b = rgb
+    return 0.2126 * srgb_to_lin(r) + 0.7152 * srgb_to_lin(g) + 0.0722 * srgb_to_lin(b)
+
+
+def contrast_ratio(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    la, lb = luminance(a), luminance(b)
+    hi, lo = (la, lb) if la >= lb else (lb, la)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def mix(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    # t=0 -> a, t=1 -> b
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))  # type: ignore[return-value]
+
+
+def rgb_to_hsl(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+    r, g, b = [c / 255.0 for c in rgb]
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    return (h, s, l)
+
+
+def hsl_to_rgb(h: float, s: float, l: float) -> tuple[int, int, int]:
+    r, g, b = colorsys.hls_to_rgb(h, l, s)
+    return (int(round(clamp01(r) * 255)), int(round(clamp01(g) * 255)), int(round(clamp01(b) * 255)))
+
+
+def adjust(rgb: tuple[int, int, int], *, sat: float | None = None, light: float | None = None,
+           sat_scale: float = 1.0, light_scale: float = 1.0, light_offset: float = 0.0) -> tuple[int, int, int]:
+    h, s, l = rgb_to_hsl(rgb)
+    if sat is not None:
+        s = sat
+    s = clamp01(s * sat_scale)
+    if light is not None:
+        l = light
+    l = clamp01(l * light_scale + light_offset)
+    return hsl_to_rgb(h, s, l)
+
+
+def pick_on(bg: tuple[int, int, int], light: tuple[int, int, int], dark: tuple[int, int, int]) -> tuple[int, int, int]:
+    # pick the one with better contrast
+    return light if contrast_ratio(bg, light) >= contrast_ratio(bg, dark) else dark
+
+
+def extract_colors(image_path: str, n: int = 8) -> list[tuple[tuple[int, int, int], int]]:
+    img = Image.open(image_path).convert("RGB")
+    img = img.copy()
+    img.thumbnail((160, 160))
+    # quantize to get dominant colors, then read back as RGB for robustness across Pillow versions
+    paletted = img.quantize(colors=n, method=Image.Quantize.MEDIANCUT).convert("RGB")
+    color_counts = paletted.getcolors(maxcolors=100000) or []
+    result: list[tuple[tuple[int, int, int], int]] = []
+    for count, rgb in color_counts:
+        if isinstance(rgb, int):
+            # should not happen after convert('RGB'), but be safe
+            continue
+        result.append(((int(rgb[0]), int(rgb[1]), int(rgb[2])), int(count)))
+    if not result:
+        # fallback: average color
+        small = img.resize((1, 1))
+        px = small.getpixel((0, 0))
+        result = [((int(px[0]), int(px[1]), int(px[2])), 1)]
+    result.sort(key=lambda x: x[1], reverse=True)
+    return result
+
+
+def color_score(rgb: tuple[int, int, int]) -> float:
+    h, s, l = rgb_to_hsl(rgb)
+    # prefer vivid but not neon-blown, and not too dark/light
+    vivid = s * (1.0 - abs(l - 0.5) * 1.2)
+    return max(0.0, vivid)
+
+
+def choose_accents(colors: list[tuple[tuple[int, int, int], int]]) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:
+    # candidates sorted by "vividness" but keep some frequency influence
+    scored = []
+    total = sum(c for _, c in colors) or 1
+    for rgb, count in colors:
+        h, s, l = rgb_to_hsl(rgb)
+        freq = count / total
+        score = color_score(rgb) * 0.75 + min(freq, 0.25) * 0.25 + s * 0.15
+        # penalize extremely dark/light
+        if l < 0.08 or l > 0.95:
+            score *= 0.2
+        scored.append((score, rgb, count))
+    scored.sort(key=lambda x: x[0], reverse=True)
+
+    def hue_dist(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+        ha = rgb_to_hsl(a)[0]
+        hb = rgb_to_hsl(b)[0]
+        d = abs(ha - hb)
+        return min(d, 1.0 - d)
+
+    # Primary (10% accent): the most vivid wallpaper color.
+    primary = scored[0][1] if scored else (140, 140, 140)
+
+    # Secondary (30% supporting): prefer a muted/toned color that sits near primary's hue
+    # so the theme blends (60:30:10 needs harmony, not competing accents).
+    secondary = primary
+    secondary_ranked = sorted(
+        scored[1:],
+        key=lambda x: (
+            hue_dist(primary, x[1]) * 1.6,              # closer hue = better blend
+            abs(rgb_to_hsl(x[1])[1] - 0.28),             # prefer muted
+            -min(x[0], 0.6),
+        ),
+    )
+    for _, rgb, _ in secondary_ranked:
+        secondary = rgb
+        break
+    if secondary == primary and len(scored) > 1:
+        secondary = scored[1][1]
+
+    # Tertiary: a harmonious companion to primary (analogous hue / soft highlight).
+    # Avoid picking an unrelated vivid color that reads as "random blue".
+    tertiary = primary
+    tertiary_ranked = sorted(
+        scored[1:],
+        key=lambda x: (
+            hue_dist(primary, x[1]),                     # analogous first
+            abs(rgb_to_hsl(x[1])[1] - 0.40),
+            -x[0],
+        ),
+    )
+    for _, rgb, _ in tertiary_ranked:
+        if hue_dist(primary, rgb) <= 0.22:
+            tertiary = rgb
+            break
+    if tertiary == primary:
+        # derive from primary by shifting hue slightly (analogous accent)
+        ph, ps, pl = rgb_to_hsl(primary)
+        tertiary = hsl_to_rgb((ph + 0.08) % 1.0, clamp01(ps * 0.75), pl)
+    return primary, secondary, tertiary
+
+
+def ensure_contrast(fg: tuple[int, int, int], bg: tuple[int, int, int], min_ratio: float = 4.5) -> tuple[int, int, int]:
+    if contrast_ratio(fg, bg) >= min_ratio:
+        return fg
+    h, s, l = rgb_to_hsl(fg)
+    # try moving lightness away from bg
+    bg_l = rgb_to_hsl(bg)[2]
+    for step in range(1, 50):
+        delta = step * 0.02
+        for cand_l in (clamp01(bg_l + delta), clamp01(bg_l - delta)):
+            cand = hsl_to_rgb(h, s, cand_l)
+            if contrast_ratio(cand, bg) >= min_ratio:
+                return cand
+    return (255, 255, 255) if bg_l < 0.5 else (0, 0, 0)
+
+
+def build_palette(primary: tuple[int, int, int], secondary: tuple[int, int, int], tertiary: tuple[int, int, int], mode: str) -> dict[str, str]:
+    # Neutrals: deep greys / whites (monochrome base = 60%)
+    white = (242, 242, 242)
+    black = (18, 18, 18)
+    deep_grey = (26, 26, 28)
+    mid_grey = (42, 42, 46)
+    soft_grey = (90, 90, 96)
+    light_grey = (200, 200, 204)
+
+    ph, ps, pl = rgb_to_hsl(primary)
+    sh, ss, sl = rgb_to_hsl(secondary)
+    th, ts, tl = rgb_to_hsl(tertiary)
+
+    def sat_floor(s: float, floor: float) -> float:
+        # Keep truly monochrome sources monochrome; otherwise ensure accents read clearly.
+        return s if s < 0.08 else clamp01(max(s, floor))
+
+    def sat_cap(s: float, cap: float) -> float:
+        return s if s < 0.08 else clamp01(min(s, cap))
+
+    if mode == "light":
+        # 60% light monochrome base
+        surface = (246, 246, 247)
+        surface_container = (235, 235, 238)
+        surface_container_high = (224, 224, 228)
+        on_surface = (28, 28, 30)
+        on_surface_variant = (72, 72, 76)
+        outline = (130, 130, 136)
+        outline_variant = (185, 185, 190)
+        # 10% accent: wallpaper pop, darkened for light background
+        primary_c = hsl_to_rgb(ph, sat_floor(ps, 0.25), clamp01(min(pl, 0.40)) if ps >= 0.08 else 0.30)
+        # 30% supporting: muted, blended toward neutral so it doesn't fight the accent
+        sec_sat = clamp01(ss * 0.45) if ss >= 0.08 else 0.0
+        secondary_c = hsl_to_rgb(sh, sec_sat, clamp01(min(sl, 0.42)) if ss >= 0.08 else 0.40)
+        # tertiary: soft companion (harmonious, not a second loud accent)
+        ter_sat = clamp01(ts * 0.40) if ts >= 0.08 else 0.0
+        tertiary_c = hsl_to_rgb(th, ter_sat, clamp01(min(tl, 0.42)) if ts >= 0.08 else 0.36)
+        error = (186, 26, 26)
+    else:
+        # 60% deep grey / monochrome base (slightly tinted by primary hue for cohesion)
+        tint = ph
+        tint_sat = 0.04 if ps >= 0.08 else 0.0
+        surface = hsl_to_rgb(tint, tint_sat, 0.075)       # ~#131316 deep grey
+        surface_container = hsl_to_rgb(tint, min(tint_sat + 0.01, 0.06), 0.12)  # ~#1e1e22
+        surface_container_high = hsl_to_rgb(tint, min(tint_sat + 0.01, 0.06), 0.17)  # ~#2b2b30
+        on_surface = (242, 242, 244)                   # off-white
+        on_surface_variant = (198, 198, 204)           # light grey
+        outline = (110, 110, 118)                      # mid grey
+        outline_variant = (72, 72, 78)                 # deep grey
+        # 10% accent: vivid wallpaper pop, readable on dark
+        primary_c = hsl_to_rgb(ph, sat_floor(ps, 0.45), clamp01(max(min(pl, 0.72), 0.58)) if ps >= 0.08 else 0.82)
+        # 30% supporting: muted tint (blends with the monochrome base, not a competing accent)
+        sec_sat = clamp01(min(ss, 0.28)) if ss >= 0.08 else 0.0
+        sec_light = clamp01(max(min(sl, 0.74), 0.62)) if ss >= 0.08 else 0.72
+        secondary_c = hsl_to_rgb(sh, sec_sat, sec_light)
+        # tertiary: soft harmonious companion (used across bar/borders) — keep it calm
+        ter_sat = clamp01(min(ts, 0.32)) if ts >= 0.08 else 0.0
+        ter_light = clamp01(max(min(tl, 0.76), 0.64)) if ts >= 0.08 else 0.78
+        tertiary_c = hsl_to_rgb(th, ter_sat, ter_light)
+        error = (255, 107, 107)
+
+    # Make sure accents pop against surface
+    primary_c = ensure_contrast(primary_c, surface, 3.0)
+    secondary_c = ensure_contrast(secondary_c, surface, 2.5)
+    tertiary_c = ensure_contrast(tertiary_c, surface, 3.0)
+
+    on_primary = pick_on(primary_c, (250, 250, 250), (18, 18, 18))
+    on_secondary = pick_on(secondary_c, (250, 250, 250), (18, 18, 18))
+    on_tertiary = pick_on(tertiary_c, (250, 250, 250), (18, 18, 18))
+
+    if mode == "light":
+        primary_container = hsl_to_rgb(ph, clamp01(ps * 0.55), 0.88)
+        on_primary_container = hsl_to_rgb(ph, clamp01(ps * 0.7), 0.18)
+        secondary_container = hsl_to_rgb(sh, clamp01(ss * 0.35), 0.88)
+        on_secondary_container = hsl_to_rgb(sh, clamp01(ss * 0.4), 0.20)
+        tertiary_container = hsl_to_rgb(th, clamp01(ts * 0.50), 0.88)
+        on_tertiary_container = hsl_to_rgb(th, clamp01(ts * 0.6), 0.18)
+        error_container = (255, 218, 214)
+    else:
+        primary_container = hsl_to_rgb(ph, clamp01(ps * 0.55), 0.22)
+        on_primary_container = hsl_to_rgb(ph, clamp01(max(ps, 0.35)), 0.88)
+        secondary_container = hsl_to_rgb(sh, clamp01(ss * 0.35), 0.22)
+        on_secondary_container = hsl_to_rgb(sh, clamp01(max(ss, 0.20)), 0.86)
+        tertiary_container = hsl_to_rgb(th, clamp01(ts * 0.45), 0.22)
+        on_tertiary_container = hsl_to_rgb(th, clamp01(max(ts, 0.30)), 0.88)
+        error_container = (147, 0, 10)
+
+    # A dedicated "white" and "deep_grey" for the monochrome requirement are baked into
+    # on_surface/surface/outline roles. We also ensure on_surface is a clean off-white.
+    on_error = pick_on(error, (250, 250, 250), (20, 20, 20))
+
+    return {
+        "primary": rgb_to_hex(primary_c),
+        "on_primary": rgb_to_hex(on_primary),
+        "primary_container": rgb_to_hex(primary_container),
+        "on_primary_container": rgb_to_hex(on_primary_container),
+        "secondary": rgb_to_hex(secondary_c),
+        "on_secondary": rgb_to_hex(on_secondary),
+        "secondary_container": rgb_to_hex(secondary_container),
+        "on_secondary_container": rgb_to_hex(on_secondary_container),
+        "tertiary": rgb_to_hex(tertiary_c),
+        "on_tertiary": rgb_to_hex(on_tertiary),
+        "tertiary_container": rgb_to_hex(tertiary_container),
+        "on_tertiary_container": rgb_to_hex(on_tertiary_container),
+        "error": rgb_to_hex(error),
+        "on_error": rgb_to_hex(on_error),
+        "error_container": rgb_to_hex(error_container),
+        "surface": rgb_to_hex(surface),
+        "on_surface": rgb_to_hex(on_surface),
+        "surface_container": rgb_to_hex(surface_container),
+        "surface_container_high": rgb_to_hex(surface_container_high),
+        "on_surface_variant": rgb_to_hex(on_surface_variant),
+        "outline": rgb_to_hex(outline),
+        "outline_variant": rgb_to_hex(outline_variant),
+    }
+
+
+def hex_strip(h: str) -> str:
+    return h.lstrip("#")
+
+
+def write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+
+
+def generate(image_path: str, mode: str) -> dict[str, str]:
+    colors = extract_colors(image_path)
+    primary, secondary, tertiary = choose_accents(colors)
+    pal = build_palette(primary, secondary, tertiary, mode)
+
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    # Core outputs (same as config.toml)
+    write_text(home / ".config/hypr/colors.lua", f"""-- GENERATED for Souketsu's scheme from the wallpaper. Do not edit.
+return {{
+	primary = "rgba({hex_strip(pal['primary'])}ff)",
+	secondary = "rgba({hex_strip(pal['secondary'])}ff)",
+	tertiary = "rgba({hex_strip(pal['tertiary'])}ff)",
+	inactive = "rgba({hex_strip(pal['secondary'])}99)", -- inactive windows: muted wallpaper tint
+	surface = "rgba({hex_strip(pal['surface'])}ff)",
+}}
+""")
+
+    write_text(home / ".config/hypr/colors.conf", f"""# GENERATED for Souketsu's scheme from the wallpaper. Do not edit.
+$primary = rgb({hex_strip(pal['primary'])})
+$secondary = rgb({hex_strip(pal['secondary'])})
+$tertiary = rgb({hex_strip(pal['tertiary'])})
+$inactive = rgb({hex_strip(pal['outline'])})
+$surface = rgb({hex_strip(pal['surface'])})
+$on_surface = rgb({hex_strip(pal['on_surface'])})
+$error = rgb({hex_strip(pal['error'])})
+""")
+
+    write_text(home / ".config/waybar/colors.css", f"""/* GENERATED for Souketsu's scheme from the wallpaper. Do not edit. */
+@define-color primary {pal['primary']};
+@define-color on_primary {pal['on_primary']};
+@define-color secondary {pal['secondary']};
+@define-color tertiary {pal['tertiary']};
+@define-color surface {pal['surface']};
+@define-color on_surface {pal['on_surface']};
+@define-color surface_container {pal['surface_container']};
+@define-color outline {pal['outline']};
+@define-color error {pal['error']};
+""")
+
+    # wlogout uses the same waybar colors template in this repo
+    write_text(home / ".config/wlogout/colors.css", f"""/* GENERATED for Souketsu's scheme from the wallpaper. Do not edit. */
+@define-color primary {pal['primary']};
+@define-color on_primary {pal['on_primary']};
+@define-color secondary {pal['secondary']};
+@define-color tertiary {pal['tertiary']};
+@define-color surface {pal['surface']};
+@define-color on_surface {pal['on_surface']};
+@define-color surface_container {pal['surface_container']};
+@define-color outline {pal['outline']};
+@define-color error {pal['error']};
+""")
+
+    write_text(home / ".config/kitty/colors.conf", f"""# GENERATED for Souketsu's scheme from the wallpaper. Do not edit.
+# Only UI colours follow the wallpaper; the 16 ANSI colours stay fixed in kitty.conf
+# so terminal output (nmap, logs, diffs...) is always readable.
+foreground            {pal['on_surface']}
+background            {pal['surface']}
+selection_foreground  {pal['on_primary']}
+selection_background  {pal['primary']}
+cursor                {pal['primary']}
+cursor_text_color     {pal['on_primary']}
+url_color             {pal['tertiary']}
+active_border_color   {pal['primary']}
+inactive_border_color {pal['outline']}
+active_tab_foreground   {pal['on_primary']}
+active_tab_background   {pal['primary']}
+inactive_tab_foreground {pal['on_surface']}
+inactive_tab_background {pal['surface_container']}
+""")
+
+    write_text(home / ".config/rofi/colors.rasi", f"""/* GENERATED for Souketsu's scheme from the wallpaper. Do not edit. */
+* {{
+	primary: {pal['primary']};
+	on-primary: {pal['on_primary']};
+	secondary: {pal['secondary']};
+	tertiary: {pal['tertiary']};
+	surface: {pal['surface']};
+	on-surface: {pal['on_surface']};
+	surface-container: {pal['surface_container']};
+	outline: {pal['outline']};
+}}
+""")
+
+    # Optional apps: write only when their config dir exists (mirrors "installed" intent)
+    # nvim
+    nvim_dir = home / ".config/nvim"
+    if nvim_dir.exists():
+        write_text(nvim_dir / "lua/rice/palette.lua", f"""-- GENERATED for Souketsu's scheme from the wallpaper. Do not edit.
+return {{
+	bg = "{pal['surface']}",
+	bg_alt = "{pal['surface_container']}",
+	bg_hi = "{pal['surface_container_high']}",
+	fg = "{pal['on_surface']}",
+	fg_dim = "{pal['on_surface_variant']}",
+	outline = "{pal['outline']}",
+	outline_variant = "{pal['outline_variant']}",
+	primary = "{pal['primary']}",
+	on_primary = "{pal['on_primary']}",
+	primary_container = "{pal['primary_container']}",
+	on_primary_container = "{pal['on_primary_container']}",
+	secondary = "{pal['secondary']}",
+	secondary_container = "{pal['secondary_container']}",
+	on_secondary_container = "{pal['on_secondary_container']}",
+	tertiary = "{pal['tertiary']}",
+	tertiary_container = "{pal['tertiary_container']}",
+	on_tertiary_container = "{pal['on_tertiary_container']}",
+	error = "{pal['error']}",
+	error_container = "{pal['error_container']}",
+}}
+""")
+
+    # mako
+    mako_dir = home / ".config/mako"
+    if mako_dir.exists():
+        write_text(mako_dir / "config", f"""# GENERATED for Souketsu's scheme from the wallpaper. Do not edit.
+font=JetBrains Mono 11
+anchor=top-right
+layer=overlay
+width=360
+height=160
+margin=14
+padding=12
+border-size=2
+border-radius=12
+icons=1
+max-icon-size=48
+default-timeout=6000
+background-color={pal['surface']}f2
+text-color={pal['on_surface']}
+border-color={pal['tertiary']}
+progress-color=over {pal['primary_container']}
+
+[urgency=low]
+border-color={pal['outline']}
+
+[urgency=critical]
+border-color={pal['error']}
+default-timeout=0
+""")
+
+    # dunst (drop-in)
+    dunst_dir = home / ".config/dunst"
+    if dunst_dir.exists():
+        write_text(dunst_dir / "dunstrc.d/10-rice.conf", f"""# GENERATED for Souketsu's scheme from the wallpaper. Do not edit.
+[global]
+    font = JetBrains Mono 11
+    frame_width = 2
+    corner_radius = 12
+    frame_color = "{pal['tertiary']}"
+
+[urgency_low]
+    background = "{pal['surface']}"
+    foreground = "{pal['on_surface']}"
+    frame_color = "{pal['outline']}"
+
+[urgency_normal]
+    background = "{pal['surface']}"
+    foreground = "{pal['on_surface']}"
+    frame_color = "{pal['tertiary']}"
+
+[urgency_critical]
+    background = "{pal['surface']}"
+    foreground = "{pal['on_surface']}"
+    frame_color = "{pal['error']}"
+""")
+
+    # swaync
+    swaync_dir = home / ".config/swaync"
+    if swaync_dir.exists():
+        write_text(swaync_dir / "style.css", f"""/* GENERATED for Souketsu's scheme from the wallpaper. Do not edit. */
+@define-color rice_surface {pal['surface']};
+@define-color rice_surface_container {pal['surface_container']};
+@define-color rice_on_surface {pal['on_surface']};
+@define-color rice_primary {pal['primary']};
+@define-color rice_on_primary {pal['on_primary']};
+@define-color rice_tertiary {pal['tertiary']};
+@define-color rice_outline {pal['outline']};
+@define-color rice_error {pal['error']};
+
+* {{
+    font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", monospace;
+    font-size: 12px;
+}}
+
+.notification-row {{ outline: none; padding: 4px; }}
+
+.notification {{
+    background: alpha(@rice_surface, 0.95);
+    border: 2px solid @rice_tertiary;
+    border-radius: 12px;
+    margin: 6px 12px;
+    padding: 0;
+}}
+.notification.low {{ border-color: @rice_outline; }}
+.notification.critical {{ border-color: @rice_error; }}
+
+.notification-content {{ background: transparent; padding: 10px; }}
+.summary {{ color: @rice_primary; font-weight: bold; }}
+.time {{ color: alpha(@rice_on_surface, 0.6); }}
+.body {{ color: @rice_on_surface; }}
+
+.close-button {{
+    background: @rice_surface_container;
+    color: @rice_on_surface;
+    border-radius: 8px;
+}}
+.close-button:hover {{ background: @rice_error; }}
+
+.notification-action {{
+    background: @rice_surface_container;
+    color: @rice_on_surface;
+    border: 1px solid @rice_outline;
+    border-radius: 8px;
+    margin: 4px;
+}}
+.notification-action:hover {{ background: @rice_primary; color: @rice_on_primary; }}
+
+.control-center {{
+    background: alpha(@rice_surface, 0.95);
+    border: 2px solid @rice_tertiary;
+    border-radius: 12px;
+}}
+.control-center-list {{ background: transparent; }}
+.widget-title {{ margin: 8px; font-size: 1.3em; color: @rice_primary; }}
+.widget-title > button {{
+    background: @rice_surface_container;
+    color: @rice_on_surface;
+    border-radius: 8px;
+}}
+.widget-dnd {{ margin: 8px; color: @rice_on_surface; }}
+.widget-dnd > switch:checked {{ background: @rice_primary; }}
+""")
+
+    # hyprlock
+    hypr_dir = home / ".config/hypr"
+    if (hypr_dir / "hyprlock.conf").exists() or (home / ".config/matugen/templates/hyprlock-colors.conf").exists():
+        write_text(hypr_dir / "hyprlock-colors.conf", f"""# GENERATED for Souketsu's scheme from the wallpaper. Do not edit.
+$rice_surface = rgba({hex_strip(pal['surface'])}ff)
+$rice_on_surface = rgba({hex_strip(pal['on_surface'])}ff)
+$rice_primary = rgba({hex_strip(pal['primary'])}ff)
+$rice_tertiary = rgba({hex_strip(pal['tertiary'])}ff)
+$rice_error = rgba({hex_strip(pal['error'])}ff)
+""")
+
+    return pal
+
+
+def main() -> int:
+    if len(sys.argv) < 3:
+        print("usage: rice-palette-souketsu <image> <dark|light>", file=sys.stderr)
+        return 2
+    image = sys.argv[1]
+    mode = sys.argv[2].lower()
+    if mode not in ("dark", "light"):
+        print("mode must be dark or light", file=sys.stderr)
+        return 2
+    if not os.path.isfile(image):
+        print(f"no such image: {image}", file=sys.stderr)
+        return 2
+    pal = generate(image, mode)
+    # Print a small summary for logs
+    print(f"souketsu scheme ({mode}): primary={pal['primary']} secondary={pal['secondary']} tertiary={pal['tertiary']} surface={pal['surface']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
