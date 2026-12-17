@@ -177,6 +177,17 @@ rice-wallpaper -> set wallpaper -> matugen reads templates -> writes colour file
 * `defaults/` is copied once so everything works before your first wallpaper (your original cyan/purple palette).
 * Hyprland falls back to that palette if `colors.lua` is missing or broken.
 
+## Color schemes
+
+Pick a scheme from `SUPER+SPACE` → `Color scheme`, or run `rice-wallpaper scheme <name>`.
+
+* **Matugen schemes** (`scheme-tonal-spot`, `scheme-expressive`, `scheme-neutral`, etc.): generated via matugen templates from the current wallpaper.
+* **`souketsu` (Souketsu's)**: a custom wallpaper-driven scheme (no matugen scheme type) built around the **60:30:10** rule:
+  - **60% dominant**: deep grey / near-monochrome surfaces (with a slight wallpaper tint) + off-white text.
+  - **30% supporting**: a muted, harmonious wallpaper tint for secondary UI tones.
+  - **10% accent**: a clear wallpaper accent for primary highlights (borders/cursor/active elements).
+  It also keeps white, deep grey, and monochrome tones present so the theme stays cohesive. The generator is `bin/rice-palette-souketsu` (used automatically by `rice-wallpaper` when `souketsu` is selected).
+
 ## Customise without breaking updates
 
 * **Your Hyprland changes -> `~/.config/hypr/user.lua`** (loaded last, never overwritten).
